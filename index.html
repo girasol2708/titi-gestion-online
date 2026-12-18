@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="Gestión interna para Peluquería Titi Formental Unisex. Registro de servicios, comisiones y reportes.">
   <title>Titi Formental · Gestión</title>
+  <link rel="icon" type="image/jpeg" href="assets/logo.jpg">
   <meta name="theme-color" content="#1a1714">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -54,6 +55,7 @@
         <p class="mockup-note">
           <span class="note-icon" aria-hidden="true">i</span>
           <span id="login-note-text"><strong>En línea:</strong> tus datos se guardan de forma segura. Usá tu correo y contraseña.</span>
+        </p>
       </div>
     </div>
     <footer class="login-footer">
@@ -107,6 +109,12 @@
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2.1-1.6-1.5-2.6-2.4 1a7 7 0 0 0-1.7-1l-.3-2.6h-3l-.3 2.6a7 7 0 0 0-1.7 1l-2.4-1-1.5 2.6L5.1 11a7 7 0 0 0 0 2l-2.1 1.6 1.5 2.6 2.4-1a7 7 0 0 0 1.7 1l.3 2.6h3l.3-2.6a7 7 0 0 0 1.7-1l2.4 1 1.5-2.6L18.9 13a7 7 0 0 0 .1-1Z"/></svg>
           </span>
           <span class="nav-text">Configuración</span>
+        </button>
+        <button class="nav-btn admin-only" data-section="section-maintenance" id="nav-maintenance" type="button">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="nav-text">Mantenimiento</span>
         </button>
 
         <div class="sidebar-spacer"></div>
@@ -176,7 +184,7 @@
               <div>
                 <p class="eyebrow">Mis registros</p>
                 <h3>Lo que anotaste</h3>
-                <p class="muted small">Podés borrar un registro si te equivocaste.</p>
+                <p class="muted small">Si te equivocaste, podés borrar un registro; queda anotado para el administrador.</p>
               </div>
               <div class="filter-row">
                 <label class="field field-inline">
@@ -286,7 +294,7 @@
               <div>
                 <p class="eyebrow">Todos los registros</p>
                 <h3>Movimientos del período</h3>
-                <p class="muted small">Filtrá por barbero. Podés borrar un registro si hubo un error.</p>
+                <p class="muted small">Filtrá por barbero. Los registros borrados quedan anotados acá (no suman a la contabilidad) y podés eliminarlos definitivamente.</p>
               </div>
               <div class="filters-wrap">
                 <label class="field field-inline">
@@ -351,7 +359,7 @@
             <div>
               <p class="eyebrow">Configuración</p>
               <h2>Ajustes del negocio</h2>
-              <p class="muted">Acá el administrador define barberos, servicios, el porcentaje de cada servicio y planes. Todo se guarda en este navegador.</p>
+              <p class="muted">Acá el administrador define barberos, servicios y el porcentaje de cada servicio. Todo se guarda en la nube (Supabase).</p>
             </div>
           </div>
 
@@ -370,56 +378,28 @@
                     <th>Contacto</th>
                     <th>Rol</th>
                     <th>Estado</th>
-                    <th>Estado</th>
-                    <th></th>
+                    <th>Acciones</th>
                   </tr>
                 </thead>
                 <tbody id="cfg-barbers-body"></tbody>
               </table>
             </div>
             <div class="divider"></div>
-            <form id="form-add-barber" class="form-grid form-grid-wide" novalidate>
-              <label class="field">
-                <span class="field-label">Nombre (o seudónimo)</span>
-                <input id="new-barber-firstname" class="input" type="text" placeholder="Ej.: Juan" maxlength="60" required>
-              </label>
-              <label class="field">
-                <span class="field-label">Teléfono</span>
-                <input id="new-barber-phone" class="input" type="tel" placeholder="Ej.: +595 991 000000" maxlength="30">
-              </label>
-              <label class="field">
-                <span class="field-label">Email</span>
-                <input id="new-barber-email" class="input" type="email" placeholder="Ej.: nombre@correo.com" maxlength="80">
-              </label>
-              <label class="field">
-                <span class="field-label">Foto de perfil</span>
-                <input id="new-barber-photo" class="input input-file" type="file" accept="image/*">
-                <span class="field-hint">Opcional. Se guarda en esta computadora.</span>
-              </label>
-              <label class="field">
-                <span class="field-label">Rol</span>
-                <select id="new-barber-role" class="input">
-                  <option value="barbero">Barbero</option>
-                  <option value="admin">Administrador</option>
-                </select>
-              </label>
-              <label class="field">
-                <span class="field-label">PIN (prueba)</span>
-                
-              </label>
-              <div class="field field-action">
-                <p class="muted small" style="margin:0">Para agregar un barbero: crealo en Supabase (Authentication &gt; Users). Después aparece acá.</p>
-              </div>
-            </form>
-            <p id="barber-form-msg" class="form-msg" aria-live="polite"></p>
+            <p class="muted small" style="margin:0">Para agregar un barbero: crealo en Supabase (Authentication &gt; Users). Después aparece acá.</p>
           </div>
 
-          <!-- Servicios -->
+          <!-- Servicios por barbero -->
           <div class="card">
             <div class="card-header">
-              <p class="eyebrow">Catálogo</p>
-              <h3>Servicios y precios</h3>
-              <p class="muted small">Servicios que aparecen en el panel del barbero. Podés editar nombre, precio y el porcentaje de ese servicio (cada uno puede ser distinto).</p>
+              <p class="eyebrow">Servicios por barbero</p>
+              <h3>Servicios y porcentajes</h3>
+              <p class="muted small">Elegí un barbero y definí qué servicios puede hacer, el precio y el porcentaje que gana por cada uno. Cada barbero puede tener su propia lista.</p>
+            </div>
+            <div class="form-grid" style="margin-bottom:12px;">
+              <label class="field">
+                <span class="field-label">Barbero</span>
+                <select id="cfg-service-barber" class="input"></select>
+              </label>
             </div>
             <div class="table-wrap">
               <table class="table">
@@ -429,6 +409,7 @@
                     <th>Precio (₲)</th>
                     <th>% Barbero</th>
                     <th>% Barbería</th>
+                    <th>Gana barbero</th>
                     <th>Activo</th>
                     <th></th>
                   </tr>
@@ -440,7 +421,7 @@
             <form id="form-add-service" class="form-grid form-grid-5" novalidate>
               <label class="field">
                 <span class="field-label">Nombre</span>
-                <input id="new-svc-name" class="input" type="text" placeholder="Ej.: Perfilado" maxlength="50" required>
+                <input id="new-svc-name" class="input" type="text" placeholder="Ej.: Corte" maxlength="50" required>
               </label>
               <label class="field">
                 <span class="field-label">Precio (₲)</span>
@@ -458,39 +439,11 @@
                 <button type="submit" class="btn btn-primary btn-full">Agregar servicio</button>
               </div>
             </form>
-            <p class="field-hint">El % de la barbería se ajusta automáticamente para que juntos sumen 100%.</p>
+            <p class="field-hint">El % de la barbería se ajusta automáticamente para que sumen 100%.</p>
             <p id="service-form-msg" class="form-msg" aria-live="polite"></p>
           </div>
 
           <div class="config-grid">
-            <!-- Planes -->
-            <div class="card">
-              <div class="card-header">
-                <p class="eyebrow">Planes mensuales</p>
-                <h3>Planes</h3>
-                <p class="muted small">Configurá planes (ej.: 4 servicios al mes). Quedan guardados como referencia.</p>
-              </div>
-              <div id="plans-list" class="plans-list"></div>
-              <div class="divider"></div>
-              <form id="form-add-plan" class="form-grid" novalidate>
-                <label class="field">
-                  <span class="field-label">Nombre del plan</span>
-                  <input id="new-plan-name" class="input" type="text" placeholder="Ej.: Plan mensual 4 servicios" maxlength="60" required>
-                </label>
-                <label class="field">
-                  <span class="field-label">Cantidad de servicios</span>
-                  <input id="new-plan-qty" class="input" type="number" min="1" step="1" placeholder="4" required>
-                </label>
-                <label class="field">
-                  <span class="field-label">Precio por servicio (₲)</span>
-                  <input id="new-plan-unit" class="input" type="number" min="0" step="1000" placeholder="30000" required>
-                </label>
-                <div class="field field-action">
-                  <button type="submit" class="btn btn-primary btn-full">Agregar plan</button>
-                </div>
-              </form>
-              <p id="plan-form-msg" class="form-msg" aria-live="polite"></p>
-            </div>
 
             <!-- Datos del negocio -->
             <div class="card">
@@ -519,6 +472,90 @@
               </div>
 
                           </div>
+          </div>
+        </section>
+
+        <!-- ============ SECCIÓN: MANTENIMIENTO (ADMIN) ============ -->
+        <section id="section-maintenance" class="section hidden">
+          <div class="section-header">
+            <div>
+              <p class="eyebrow">Mantenimiento</p>
+              <h2>Exportar y depurar datos</h2>
+              <p class="muted">Descargá tus datos o limpiá registros viejos. Antes de cada depuración se descarga un respaldo automáticamente y se pide tu contraseña.</p>
+            </div>
+          </div>
+
+          <div class="config-grid">
+            <!-- Exportar -->
+            <div class="card">
+              <div class="card-header">
+                <p class="eyebrow">Exportar</p>
+                <h3>Descargar datos</h3>
+                <p class="muted small">Los CSV se abren en Excel o Google Sheets. No incluyen registros borrados (esos van en el respaldo JSON). El respaldo guarda todo y no incluye contraseñas.</p>
+              </div>
+              <div class="maint-actions">
+                <button id="maint-export-records" class="btn btn-primary" type="button">Registros (CSV)</button>
+                <button id="maint-export-closures" class="btn btn-ghost" type="button">Cierres semanales (CSV)</button>
+                <button id="maint-export-backup" class="btn btn-ghost" type="button">Respaldo completo (JSON)</button>
+              </div>
+              <p class="muted small">Guardá el respaldo en un lugar seguro: puede tener nombres de clientes. No lo compartas por WhatsApp.</p>
+            </div>
+
+            <!-- Depurar -->
+            <div class="card">
+              <div class="card-header">
+                <p class="eyebrow">Depurar</p>
+                <h3>Limpiar datos</h3>
+                <p class="muted small">Estas acciones no se pueden deshacer. Se descarga un respaldo antes de borrar y tenés que escribir BORRAR y tu contraseña actual.</p>
+              </div>
+
+              <div class="maint-row">
+                <div class="maint-field">
+                  <p class="td-strong">Papelera de registros</p>
+                  <p class="muted small">Registros que los barberos (o vos) borraron y quedaron anotados. <strong id="maint-trash-count">0</strong> en papelera.</p>
+                </div>
+                <button id="maint-purge-trash" class="btn btn-danger btn-small" type="button">Eliminar definitivamente</button>
+              </div>
+
+              <div class="divider"></div>
+
+              <div class="maint-row">
+                <div class="maint-field">
+                  <p class="td-strong">Registros anteriores a una fecha</p>
+                  <p class="muted small" id="maint-records-before-info">Elegí una fecha para ver cuántos registros se borrarían.</p>
+                </div>
+                <div class="maint-inline">
+                  <input id="maint-records-before" class="input input-compact" type="date" aria-label="Fecha de corte para registros">
+                  <button id="maint-purge-records-before" class="btn btn-danger btn-small" type="button">Borrar anteriores</button>
+                </div>
+              </div>
+
+              <div class="divider"></div>
+
+              <div class="maint-row">
+                <div class="maint-field">
+                  <p class="td-strong">Cierres semanales anteriores a una fecha</p>
+                  <p class="muted small" id="maint-closures-before-info">Elegí una fecha para ver cuántos cierres se borrarían.</p>
+                </div>
+                <div class="maint-inline">
+                  <input id="maint-closures-before" class="input input-compact" type="date" aria-label="Fecha de corte para cierres">
+                  <button id="maint-purge-closures-before" class="btn btn-danger btn-small" type="button">Borrar anteriores</button>
+                </div>
+              </div>
+
+              <div class="divider"></div>
+
+              <div class="maint-row">
+                <div class="maint-field">
+                  <p class="td-strong">Servicios inactivos</p>
+                  <p class="muted small">Servicios apagados en Configuración. <strong id="maint-inactive-services-count">0</strong> inactivos. Los registros anteriores conservan el nombre del servicio.</p>
+                </div>
+                <button id="maint-purge-inactive-services" class="btn btn-danger btn-small" type="button">Borrar inactivos</button>
+              </div>
+
+              <p id="maint-msg" class="form-msg" role="status" aria-live="polite"></p>
+              <p class="muted small">Los usuarios y perfiles se administran en Supabase y no se borran desde acá. Para dar de baja a alguien, usá "Desactivar" en Configuración.</p>
+            </div>
           </div>
         </section>
       </main>
@@ -550,7 +587,7 @@
   <!-- TOAST -->
   <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
 
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1" integrity="sha384-V+KTTH5qFQ2FKXkwDJbJkd5KhuoOBeWMCGwL6IS/ahG129RyLqS6OGJVfo2DPCyJ" crossorigin="anonymous"></script>
   <script src="config.js"></script>
   <script src="app.js"></script>
 </body>

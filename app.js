@@ -1,7 +1,6 @@
 /**
- * Titi Formental - Gestión (Maqueta)
- * Maqueta interna: datos guardados solo en este navegador (localStorage).
- * Sin dependencias externas. Sin backend.
+ * Titi Formental - Gestión en línea (Supabase)
+ * Frontend estático: Auth y datos en Supabase con RLS.
  */
 (() => {
   'use strict';
@@ -9,7 +8,60 @@
   // --------------------------------------------------
   // CONSTANTES Y UTILIDADES
   // --------------------------------------------------
-  const STORAGE_KEY = 'titi_gestion_maqueta_v1';
+  const CFG = window.TITI_CONFIG || {};
+  const SB_URL = CFG.SUPABASE_URL || '';
+  const SB_KEY = CFG.SUPABASE_ANON_KEY || '';
+
+  function buildEmptyClientData() {
+    const business = {
+      name: (CFG.BUSINESS && CFG.BUSINESS.name) || BUSINESS.name,
+      whatsapp: (CFG.BUSINESS && CFG.BUSINESS.whatsapp) || BUSINESS.whatsapp,
+      phone: (CFG.BUSINESS && CFG.BUSINESS.whatsapp) || BUSINESS.whatsapp,
+      phoneDisplay: (CFG.BUSINESS && CFG.BUSINESS.whatsapp) || BUSINESS.whatsapp,
+      address: (CFG.BUSINESS && CFG.BUSINESS.address) || BUSINESS.address,
+      mapUrl: (CFG.BUSINESS && CFG.BUSINESS.mapUrl) || BUSINESS.mapUrl,
+      instagram: '', facebook: '',
+    };
+    return {
+      version: 1,
+      business,
+      settings: { business, schedule: 'Domingo a sábado · Cierre semanal: sábado', requirePin: false },
+      gallery: [
+        { id: 'g1', src: 'assets/galeria-1.jpg', caption: 'Espacio de trabajo' },
+        { id: 'g2', src: 'assets/galeria-2.jpg', caption: 'Frente de la peluquería' },
+        { id: 'g3', src: 'assets/galeria-3.jpg', caption: 'Herramientas listas' },
+        { id: 'g4', src: 'assets/galeria-4.jpg', caption: 'Zona de corte' },
+        { id: 'g5', src: 'assets/galeria-5.jpg', caption: 'Interior' },
+      ],
+      services: [],
+      barbers: [],
+      records: [],
+      closures: [],
+    };
+  }
+
+  function escapeHTML(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  }
+  function fmtDateLong(d){ return toDate(d).toLocaleDateString('es-PY',{weekday:'long',year:'numeric',month:'long',day:'numeric'}); }
+  function formatDateTime(v){ const d=toDate(v); return d.toLocaleDateString('es-PY',{day:'2-digit',month:'2-digit',year:'numeric'})+' '+d.toLocaleTimeString('es-PY',{hour:'2-digit',minute:'2-digit'}); }
+  function todayRange(){ const now=new Date(); const start=new Date(now.getFullYear(),now.getMonth(),now.getDate(),0,0,0,0); const end=new Date(now.getFullYear(),now.getMonth(),now.getDate(),23,59,59,999); return {start,end}; }
+  function weekRangeSunSat(ref){ const d=toDate(ref||new Date()); const day=d.getDay(); const start=new Date(d.getFullYear(),d.getMonth(),d.getDate()-day,0,0,0,0); const end=new Date(start); end.setDate(start.getDate()+6); end.setHours(23,59,59,999); return {start,end}; }
+  function weekLabelSunSat(range){ const s=range.start; const e=range.end; const fmt=(x)=>x.toLocaleDateString('es-PY',{day:'2-digit',month:'2-digit'}); return fmt(s)+' al '+fmt(e); }
+  function renderPaymentBadge(r){ const m=r && r.paymentMethod==='transferencia'; const cls=m?'status-transfer':'status-cash'; const label=m?'Transferencia':'Efectivo'; const extra=m && (r.clientFirst||r.clientLast)?('<div class="td-muted">'+escapeHTML(((r.clientFirst||'')+' '+(r.clientLast||'')).trim())+'</div>') : ''; return '<span class="status-pill '+cls+'">'+label+'</span>'+extra; }
+
+  const state = {
+    data: buildEmptyClientData(),
+    currentUser: null,
+    activeSection: 'section-barbero',
+    adminPeriod: 'week',
+    barberPeriod: 'today',
+    lastRecordId: null,
+    selectedConfigBarberId: null,
+  };
+
 
   const BUSINESS = {
     name: 'Peluquería Titi Formental Unisex',
@@ -19,129 +71,12 @@
     mapUrl: 'https://www.google.com/maps/search/?api=1&query=Peluquer%C3%ADa+Titi+Formental+Unisex%2C+Asunci%C3%B3n%2C+Ciudad+Nueva%2C+1222'
   };
 
-  function uid(prefix) {
-    return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
-  }
-
   function barberDisplayName(b) {
     if (!b) return 'Sin nombre';
     const fn = String(b.firstName || '').trim();
     const ln = String(b.lastName || '').trim();
     const full = (fn + ' ' + ln).trim();
     return full || String(b.name || '').trim() || 'Sin nombre';
-  }
-
-  function barberInitials(b) {
-    const name = barberDisplayName(b);
-    const parts = name.split(/\s+/).filter(Boolean);
-    const a = parts[0] ? parts[0][0] : 'U';
-    const b2 = parts.length > 1 ? parts[parts.length - 1][0] : '';
-    return (a + b2).toUpperCase();
-  }
-
-  function syncBarberName(b) {
-    b.name = barberDisplayName(b);
-    return b;
-  }
-
-  function migrateData(data) {
-    if (!data || typeof data !== 'object') return data;
-    if (Array.isArray(data.barbers)) {
-      data.barbers = data.barbers.map((b) => {
-        const n = Object.assign({}, b);
-        if (!n.firstName && n.name) {
-          const parts = String(n.name).trim().split(/\s+/).filter(Boolean);
-          n.firstName = parts.shift() || '';
-          n.lastName = parts.join(' ');
-        }
-        if (n.firstName === undefined) n.firstName = '';
-        if (n.lastName === undefined) n.lastName = '';
-        if (n.phone === undefined) n.phone = '';
-        if (n.email === undefined) n.email = '';
-        if (n.photo === undefined) n.photo = '';
-        syncBarberName(n);
-        return n;
-      });
-    }
-    if (!Array.isArray(data.records)) data.records = [];
-    if (!Array.isArray(data.services)) data.services = [];
-    if (!Array.isArray(data.plans)) data.plans = [];
-    if (!data.settings) data.settings = { business: Object.assign({}, BUSINESS) };
-
-    // Migración: servicios sin porcentaje individual -> derivar de tipo/config antigua o 50/50
-    const oldNormal = data.settings && data.settings.normal ? data.settings.normal : { barberPct: 50, shopPct: 50 };
-    const oldDiff = data.settings && data.settings.diferencial ? data.settings.diferencial : { barberPct: 40, shopPct: 60 };
-    data.services = data.services.map((svc) => {
-      const n = Object.assign({}, svc);
-      if (n.barberPct === undefined || n.barberPct === null || n.barberPct === '') {
-        const src = n.type === 'diferencial' ? oldDiff : oldNormal;
-        n.barberPct = Number(src.barberPct);
-        n.shopPct = Number(src.shopPct);
-      }
-      n.barberPct = clampPercent(n.barberPct);
-      n.shopPct = 100 - n.barberPct;
-      n.price = Math.round(Number(n.price) || 0);
-      // duración y tipo ya no se usan, pero no estorban si quedan
-      return n;
-    });
-
-    // Migración de registros antiguos (con serviceType / sin porcentajes nuevos)
-    data.records = data.records.map((r) => {
-      const n = Object.assign({}, r);
-      if (n.barberPct === undefined || n.barberPct === null) {
-        const pct = n.serviceType === 'diferencial' ? oldDiff : oldNormal;
-        n.barberPct = Number(pct.barberPct);
-        n.shopPct = Number(pct.shopPct);
-      }
-      n.barberPct = clampPercent(n.barberPct);
-      n.shopPct = 100 - n.barberPct;
-      const total = Number(n.price) || 0;
-      n.barberAmount = Math.round(total * (n.barberPct / 100));
-      n.shopAmount = total - n.barberAmount;
-
-      // Forma de pago: los registros viejos se toman como efectivo
-      const pay = String(n.paymentMethod || n.payMethod || '').toLowerCase();
-      n.paymentMethod = pay.indexOf('transf') === 0 ? 'transferencia' : 'efectivo';
-      // Nombre del cliente (solo tiene sentido en transferencias)
-      if (n.clientFirst === undefined) n.clientFirst = n.payerFirst || '';
-      if (n.clientLast === undefined) n.clientLast = n.payerLast || '';
-      if (!n.clientFirst && !n.clientLast && n.payerName) {
-        const parts = String(n.payerName).trim().split(/\s+/).filter(Boolean);
-        n.clientFirst = parts.shift() || '';
-        n.clientLast = parts.join(' ');
-      }
-      n.clientFirst = String(n.clientFirst || '');
-      n.clientLast = String(n.clientLast || '');
-      if (n.paymentMethod !== 'transferencia') { n.clientFirst = ''; n.clientLast = ''; }
-      delete n.payMethod;
-      delete n.payerName;
-      delete n.payerFirst;
-      delete n.payerLast;
-      delete n.transferStatus;
-      return n;
-    });
-
-    // Cierres viejos: sin desglose de efectivo/transferencia ni por barbero
-    if (Array.isArray(data.closures)) {
-      data.closures = data.closures.map((c) => {
-        const n = Object.assign({}, c);
-        if (n.cash === undefined) n.cash = null;
-        if (n.transfer === undefined) n.transfer = null;
-        if (!Array.isArray(n.byBarber)) n.byBarber = [];
-        return n;
-      });
-    }
-
-    if (!data.settings.business) data.settings.business = Object.assign({}, BUSINESS);
-    return data;
-  }
-
-  function todayISO() {
-    const d = new Date();
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
   }
 
   function nowISO() {
@@ -235,10 +170,6 @@
     return '₲ ' + (rounded < 0 ? '-' : '') + s;
   }
 
-  function paymentLabel(record) {
-    return record && record.paymentMethod === 'transferencia' ? 'Transferencia' : 'Efectivo';
-  }
-
   function paymentPill(record) {
     const isTransfer = record && record.paymentMethod === 'transferencia';
     return el('span', {
@@ -247,31 +178,9 @@
     });
   }
 
-  function clientDisplayName(record) {
-    if (!record || record.paymentMethod !== 'transferencia') return '';
-    const name = [record.clientFirst, record.clientLast].filter(Boolean).join(' ').trim();
-    return name;
-  }
-
-  function formatDateTime(iso) {
-    const d = toDate(iso);
-    return d.toLocaleString('es-PY', {
-      day: '2-digit', month: '2-digit', year: 'numeric',
-      hour: '2-digit', minute: '2-digit'
-    });
-  }
-
-  function formatDate(isoOrDate) {
+    function formatDate(isoOrDate) {
     const d = typeof isoOrDate === 'string' ? toDate(isoOrDate) : isoOrDate;
     return d.toLocaleDateString('es-PY', { day: '2-digit', month: '2-digit', year: 'numeric' });
-  }
-
-  function formatShortDate(d) {
-    return d.toLocaleDateString('es-PY', { day: '2-digit', month: '2-digit' });
-  }
-
-  function escapeText(str) {
-    return String(str == null ? '' : str);
   }
 
   function clampPercent(n) {
@@ -297,27 +206,21 @@
         const val = attrs[key];
         if (key === 'className') node.className = val;
         else if (key === 'text') node.textContent = val;
+        else if (key === 'html') node.innerHTML = val;
         else if (key === 'attrs') {
           Object.keys(val).forEach((a) => node.setAttribute(a, val[a]));
         } else if (key === 'dataset') {
           Object.keys(val).forEach((d) => { node.dataset[d] = val[d]; });
-        } else if (key === 'onClick') {
-          node.addEventListener('click', val);
-        } else if (key === 'onChange') {
-          node.addEventListener('change', val);
-        } else if (key === 'disabled') {
-          node.disabled = !!val;
-        } else if (key === 'type') {
-          node.type = val;
-        } else if (key === 'value') {
-          node.value = val;
-        } else if (key === 'checked') {
-          node.checked = !!val;
-        } else if (key === 'id') {
-          node.id = val;
-        } else {
-          node.setAttribute(key, val);
-        }
+        } else if (key === 'onClick') node.addEventListener('click', val);
+        else if (key === 'onChange') node.addEventListener('change', val);
+        else if (key === 'disabled') node.disabled = !!val;
+        else if (key === 'checked') node.checked = !!val;
+        else if (key === 'type') node.type = val;
+        else if (key === 'value') node.value = val;
+        else if (key === 'id') node.id = val;
+        else if (key.startsWith('aria-') || key === 'role' || key === 'title' || key === 'for' || key === 'name' || key === 'placeholder' || key === 'src' || key === 'alt' || key === 'href' || key === 'target' || key === 'rel') node.setAttribute(key, val);
+        else if (typeof val === 'function' && key.startsWith('on')) node.addEventListener(key.slice(2).toLowerCase(), val);
+        else node[key] = val;
       });
     }
     if (children) {
@@ -328,6 +231,61 @@
       });
     }
     return node;
+  }
+
+  let _lastModalTrigger = null;
+  function getFocusable(container){
+    if(!container) return [];
+    return Array.from(container.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])'))
+      .filter(elm => !elm.disabled && elm.offsetParent !== null);
+  }
+  function openModal({eyebrow,title,bodyNodes,footerNodes}){
+    const overlay = $('modal-overlay');
+    _lastModalTrigger = document.activeElement;
+    $('modal-eyebrow').textContent = eyebrow || '';
+    $('modal-title').textContent = title || '';
+    const body = $('modal-body'); const foot = $('modal-footer');
+    body.innerHTML=''; foot.innerHTML='';
+    (bodyNodes||[]).forEach(n=>body.appendChild(n));
+    (footerNodes||[]).forEach(n=>foot.appendChild(n));
+    overlay.classList.remove('hidden');
+    overlay.setAttribute('aria-hidden','false');
+    const focusables = getFocusable(overlay.querySelector('.modal'));
+    (focusables[0]||$('modal-close')).focus();
+  }
+  function closeModal(){
+    const overlay = $('modal-overlay');
+    if(!overlay) return;
+    overlay.classList.add('hidden');
+    overlay.setAttribute('aria-hidden','true');
+    if(_lastModalTrigger && typeof _lastModalTrigger.focus==='function') _lastModalTrigger.focus();
+  }
+  function confirmDialog({eyebrow,title,message,confirmLabel,confirmClass,onConfirm}){
+    const body = el('p',{ className:'muted', text: message||'' });
+    const cancel = el('button',{ className:'btn btn-ghost', type:'button', text:'Cancelar' });
+    cancel.addEventListener('click', closeModal);
+    const ok = el('button',{ className:'btn '+(confirmClass||'btn-primary'), type:'button', text: confirmLabel||'Confirmar' });
+    ok.addEventListener('click', async ()=>{ closeModal(); if(onConfirm) await onConfirm(); });
+    openModal({eyebrow:eyebrow||'Confirmar', title:title||'Confirmar', bodyNodes:[body], footerNodes:[cancel, ok]});
+  }
+  function clientDisplayName(r){
+    const n = ((r && r.clientFirst)||'').trim();
+    const a = ((r && r.clientLast)||'').trim();
+    return (n + ' ' + a).trim();
+  }
+
+  const MAX_PRICE = 1000000000;
+  function isValidPriceValue(n) {
+    return typeof n === 'number' && Number.isFinite(n) && Number.isInteger(n) && n > 0 && n <= MAX_PRICE;
+  }
+  function safeHttpUrl(url, fallback) {
+    try {
+      const raw = String(url == null ? '' : url).trim();
+      if (!raw) return fallback || '#';
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href;
+    } catch (e) { /* URL inválida: usar fallback */ }
+    return fallback || '#';
   }
 
   function toast(message, type) {
@@ -342,91 +300,8 @@
     }, 2800);
   }
   // --------------------------------------------------
-  // DATOS: SEMILLA Y PERSISTENCIA (no se usa en online, se mantiene por compat)
-  // --------------------------------------------------
-  function buildSeedData() {
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 10, 30, 0);
-    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 15, 10, 0);
-    const twoDaysAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 2, 11, 45, 0);
-
-    const barbers = [
-      { id: 'b_titi', firstName: 'Adalberto', lastName: 'Formental Hernández', name: 'Adalberto Formental Hernández', role: 'admin', pin: '1234', phone: '+595 991 534837', email: 'titiyarely@gmail.com', photo: 'assets/logo.jpg', active: true },
-      { id: 'b_barbero2', firstName: 'Barbero', lastName: 'Demo', name: 'Barbero Demo', role: 'barbero', pin: '0000', phone: '', email: '', photo: '', active: true }
-    ];
-
-    const services = [
-      { id: 's1', name: 'Corte Degradado', price: 40000, barberPct: 50, shopPct: 50, active: true },
-      { id: 's2', name: 'Corte y Barba', price: 60000, barberPct: 50, shopPct: 50, active: true },
-      { id: 's3', name: 'Arreglo de Barba', price: 30000, barberPct: 50, shopPct: 50, active: true },
-      { id: 's4', name: 'Corte de Cabello', price: 40000, barberPct: 50, shopPct: 50, active: true },
-      { id: 's5', name: 'Lavado de Cabello', price: 10000, barberPct: 50, shopPct: 50, active: true },
-      { id: 's6', name: 'Color / Iluminación', price: 200000, barberPct: 40, shopPct: 60, active: true },
-      { id: 's7', name: 'Alisado', price: 200000, barberPct: 40, shopPct: 60, active: true },
-      { id: 's8', name: 'Tinte (barba o pelo)', price: 200000, barberPct: 40, shopPct: 60, active: true }
-    ];
-
-    const settings = {
-      business: Object.assign({}, BUSINESS)
-    };
-
-    const plans = [
-      { id: 'p1', name: 'Plan mensual 4 servicios', qty: 4, unitPrice: 30000 }
-    ];
-
-    // Registros de ejemplo
-    const records = [
-      makeRecord(barbers[0], services[1], today.toISOString(), settings, 'transferencia', 'Lucía', 'Gómez'),
-      makeRecord(barbers[1], services[0], new Date(today.getTime() - 60 * 60 * 1000).toISOString(), settings, 'efectivo'),
-      makeRecord(barbers[0], services[7], new Date(today.getTime() - 2 * 60 * 60 * 1000).toISOString(), settings, 'efectivo'),
-      makeRecord(barbers[1], services[3], yesterday.toISOString(), settings, 'transferencia', 'Marcos', 'Benítez'),
-      makeRecord(barbers[0], services[2], yesterday.toISOString(), settings, 'efectivo'),
-      makeRecord(barbers[1], services[6], twoDaysAgo.toISOString(), settings, 'efectivo')
-    ];
-
-    return {
-      version: 1,
-      barbers: barbers,
-      services: services,
-      settings: settings,
-      plans: plans,
-      records: records,
-      closures: [],
-      session: null
-    };
-  }
-
-  function makeRecord(barber, service, isoDate, settings, payMethod, clientFirst, clientLast) {
-    const barberPct = clampPercent(service.barberPct == null ? 50 : service.barberPct);
-    const shopPct = 100 - barberPct;
-    const total = Number(service.price) || 0;
-    const barberAmount = Math.round(total * (barberPct / 100));
-    const shopAmount = total - barberAmount;
-    const paymentMethod = payMethod === 'transferencia' ? 'transferencia' : 'efectivo';
-    return {
-      id: uid('r'),
-      date: isoDate,
-      barberId: barber.id,
-      barberName: barberDisplayName(barber),
-      serviceId: service.id,
-      serviceName: service.name,
-      price: total,
-      barberPct: barberPct,
-      shopPct: shopPct,
-      barberAmount: barberAmount,
-      shopAmount: shopAmount,
-      paymentMethod: paymentMethod,
-      clientFirst: paymentMethod === 'transferencia' ? String(clientFirst || '') : '',
-      clientLast: paymentMethod === 'transferencia' ? String(clientLast || '') : ''
-    };
-  }
-
-  // --------------------------------------------------
   // SUPABASE / DATOS (versión en línea)
   // --------------------------------------------------
-  const CFG = window.TITI_CONFIG || {};
-  const SB_URL = CFG.SUPABASE_URL || '';
-  const SB_KEY = CFG.SUPABASE_ANON_KEY || '';
   if (!window.supabase || !SB_URL || !SB_KEY) {
     console.warn('Falta configuración de Supabase (config.js).');
   }
@@ -455,10 +330,7 @@
   }
   function mapService(row) {
     const barberPct = clampPercent(row.barber_pct == null ? 50 : row.barber_pct);
-    return { id: row.id, name: row.name || 'Servicio', price: Math.round(Number(row.price)||0), barberPct, shopPct: 100 - barberPct, active: row.active !== false };
-  }
-  function mapPlan(row) {
-    return { id: row.id, name: row.name || 'Plan', price: Math.round(Number(row.price)||0), services: Math.max(1, Math.round(Number(row.services_count)||1)), unitPrice: Math.round(Number(row.price)||0), qty: Math.max(1, Math.round(Number(row.services_count)||1)), active: row.active !== false };
+    return { id: row.id, barberId: row.barber_id || null, name: row.name || 'Servicio', price: Math.round(Number(row.price)||0), barberPct, shopPct: 100 - barberPct, active: row.active !== false };
   }
   function mapRecord(row) {
     return {
@@ -476,6 +348,9 @@
       paymentMethod: row.payment_method === 'transferencia' ? 'transferencia' : 'efectivo',
       clientFirst: row.client_first || '',
       clientLast: row.client_last || '',
+      deletedAt: row.deleted_at || '',
+      deletedBy: row.deleted_by || '',
+      deletedByName: row.deleted_by_name || '',
     };
   }
   function mapClosure(row) {
@@ -506,8 +381,11 @@
     const { data, error } = await sbEnsure().from('profiles').select('*').eq('id', user.id).maybeSingle();
     if (error) throw new Error(error.message);
     if (!data) {
-      // perfil faltante: crear uno básico (RLS permite insert propio)
-      const base = { id: user.id, name: (user.user_metadata && user.user_metadata.name) || user.email || 'Usuario', role: (user.user_metadata && user.user_metadata.role) || 'barbero', email: user.email || '', active: true };
+      // Perfil faltante: crear SIEMPRE como barbero activo (nunca confiar en metadata para el rol)
+      const metaName = (user.user_metadata && typeof user.user_metadata.name === 'string') ? user.user_metadata.name.trim() : '';
+      const emailName = String(user.email || '').split('@')[0] || 'Usuario';
+      const baseName = (metaName || emailName).slice(0, 60) || 'Usuario';
+      const base = { id: user.id, name: baseName, role: 'barbero', email: user.email || '', active: true };
       const ins = await sbEnsure().from('profiles').insert(base).select('*').single();
       if (ins.error) throw new Error(ins.error.message);
       return mapProfile(ins.data);
@@ -515,29 +393,49 @@
     return mapProfile(data);
   }
 
+  async function fetchAllRows(buildQuery) {
+    const pageSize = 500;
+    const rows = [];
+    let from = 0;
+    while (true) {
+      const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+      if (error) return { data: null, error };
+      const batch = data || [];
+      rows.push(...batch);
+      if (batch.length < pageSize) break;
+      from += pageSize;
+    }
+    return { data: rows, error: null };
+  }
+
   async function loadDataFromServer() {
     sbEnsure();
     const profile = await fetchMyProfile();
     if (!profile) throw new Error('Sin sesión.');
+    if (profile.active === false) {
+      await sbEnsure().auth.signOut();
+      throw new Error('Este usuario está inactivo. Consultá con el administrador.');
+    }
     state.currentUser = profile;
 
-    const [settingsRes, servicesRes, plansRes, recordsRes, closuresRes, profilesRes] = await Promise.all([
+    const [settingsRes, servicesRes, recordsRes, closuresRes, profilesRes] = await Promise.all([
       sbEnsure().from('settings').select('*').eq('id', 1).maybeSingle(),
-      sbEnsure().from('services').select('*').order('created_at', { ascending: true }),
-      sbEnsure().from('plans').select('*').order('created_at', { ascending: true }),
       profile.role === 'admin'
-        ? sbEnsure().from('records').select('*').order('date', { ascending: false }).limit(2000)
-        : sbEnsure().from('records').select('*').eq('barber_id', profile.id).order('date', { ascending: false }).limit(2000),
+        ? sbEnsure().from('services').select('*').order('created_at', { ascending: true })
+        : sbEnsure().from('services').select('*').eq('barber_id', profile.id).order('created_at', { ascending: true }),
       profile.role === 'admin'
-        ? sbEnsure().from('closures').select('*').order('date', { ascending: false }).limit(200)
+        ? fetchAllRows(() => sbEnsure().from('records').select('*').order('date', { ascending: false }).order('id', { ascending: false }))
+        : fetchAllRows(() => sbEnsure().from('records').select('*').eq('barber_id', profile.id).order('date', { ascending: false }).order('id', { ascending: false })),
+      profile.role === 'admin'
+        ? fetchAllRows(() => sbEnsure().from('closures').select('*').order('date', { ascending: false }).order('id', { ascending: false }))
         : Promise.resolve({ data: [], error: null }),
       profile.role === 'admin'
         ? sbEnsure().from('profiles').select('*').order('created_at', { ascending: true })
-        : sbEnsure().from('profiles').select('*').eq('id', profile.id),
+        : Promise.resolve({ data: [profile], error: null }),
     ]);
 
-    const err = [settingsRes, servicesRes, plansRes, recordsRes, closuresRes, profilesRes].map(r=>r && r.error).find(Boolean);
-    if (err) throw new Error(err.message);
+    const firstErr = [settingsRes, servicesRes, recordsRes, closuresRes, profilesRes].map(r => r && r.error).find(Boolean);
+    if (firstErr) throw firstErr;
 
     const biz = settingsRes.data || {};
     const business = {
@@ -561,112 +459,33 @@
         { id: 'g4', src: 'assets/galeria-4.jpg', caption: 'Zona de corte' },
         { id: 'g5', src: 'assets/galeria-5.jpg', caption: 'Interior' },
       ],
-      plans: (plansRes.data || []).map(mapPlan),
       services: (servicesRes.data || []).map(mapService),
       barbers: (profilesRes.data || []).map(mapProfile),
       records: (recordsRes.data || []).map(mapRecord),
       closures: (closuresRes.data || []).map(mapClosure),
     };
-    return state.data;
-  }
-
-  // Compatibilidad: muchas acciones llaman saveData() después de mutar state.data.
-  // En línea guardamos por operación específica; esta función solo recarga/avisa.
-  async function saveData() {
-    // No-op intencional: las operaciones en línea se guardan con funciones específicas.
-    return true;
-  }
-
-  async function api(path, options) {
-    // Adaptador mínimo para llamadas que aún queden
-    const opts = options || {};
-    const method = (opts.method || 'GET').toUpperCase();
-    if (path === '/api/me') {
-      const p = await fetchMyProfile();
-      return { ok: true, user: p };
-    }
-    if (path === '/api/bootstrap') {
-      return { ok: true, needsSetup: false, business: (CFG.BUSINESS || BUSINESS), barbers: [], settings: {}, gallery: [] };
-    }
-    if (path === '/api/login' && method === 'POST') {
-      const email = String((opts.body && opts.body.email) || '').trim();
-      const password = String((opts.body && opts.body.password) || '');
-      const { data, error } = await sbEnsure().auth.signInWithPassword({ email, password });
-      if (error) throw new Error('Correo o contraseña incorrectos.');
-      const profile = await fetchMyProfile();
-      if (!profile) throw new Error('No se encontró el perfil.');
-      if (profile.active === false) { await sbEnsure().auth.signOut(); throw new Error('Este usuario está inactivo.'); }
-      return { ok: true, user: profile };
-    }
-    if (path === '/api/logout' && method === 'POST') {
-      await sbEnsure().auth.signOut();
-      return { ok: true };
-    }
-    if (path === '/api/data' && method === 'GET') {
-      await loadDataFromServer();
-      return { ok: true, data: state.data, user: state.currentUser };
-    }
-    throw new Error('Acción no disponible en la versión en línea (' + path + ').');
-  }
-
-  function buildEmptyClientData() {
-    return {
-      version: 1,
-      business: Object.assign({}, BUSINESS),
-      plans: [],
-      services: [],
-      barbers: [],
-      records: [],
-      closures: [],
-      gallery: [
-        { id: 'g1', src: 'assets/galeria-1.jpg', caption: 'Espacio de trabajo' },
-        { id: 'g2', src: 'assets/galeria-2.jpg', caption: 'Frente de la peluquería' },
-        { id: 'g3', src: 'assets/galeria-3.jpg', caption: 'Herramientas listas' },
-        { id: 'g4', src: 'assets/galeria-4.jpg', caption: 'Zona de corte' },
-        { id: 'g5', src: 'assets/galeria-5.jpg', caption: 'Interior' },
-      ],
-      settings: { schedule: 'Domingo a sábado · Cierre semanal: sábado', requirePin: true },
-    };
-  }
-
-  async function resetData() {
-    // En línea no borramos desde la web por seguridad. Se gestiona desde Supabase.
-    toast('En la versión en línea los datos se administran desde Supabase.', 'warn');
-  }
-
-  // --------------------------------------------------
-  // ESTADO
-  // --------------------------------------------------
-  const state = {
-    data: buildEmptyClientData(),
-    currentUser: null,
-    activeSection: 'section-barbero',
-    adminPeriod: 'week',
-    barberPeriod: 'today',
-    lastRecordId: null,
-    needsSetup: false,
-  };
-
-  async function restoreSession() {
-    try {
-      sbEnsure();
-      const { data } = await sb.auth.getSession();
-      if (data && data.session) {
-        await loadDataFromServer();
-        state.activeSection = state.currentUser && state.currentUser.role === 'admin' ? 'section-admin' : 'section-barbero';
-        return true;
-      }
-    } catch (e) {
-      console.warn('Sin sesión:', e);
-    }
-    return false;
   }
 
   // --------------------------------------------------
   // CÁLCULOS
   // --------------------------------------------------
-  function getSettings() {
-    return state.data.settings;
+  function buildRecord(barber, service, paymentMethod, clientFirst, clientLast) {
+    const amounts = calcAmounts(service, service.price);
+    return {
+      barberId: barber.id,
+      barberName: barberDisplayName(barber),
+      serviceId: service.id,
+      serviceName: service.name,
+      price: Math.round(Number(service.price) || 0),
+      barberPct: amounts.barberPct,
+      shopPct: amounts.shopPct,
+      barberAmount: amounts.barberAmount,
+      shopAmount: amounts.shopAmount,
+      paymentMethod: paymentMethod === 'transferencia' ? 'transferencia' : 'efectivo',
+      clientFirst: clientFirst || '',
+      clientLast: clientLast || '',
+      date: nowISO(),
+    };
   }
 
   function calcAmounts(service, price) {
@@ -690,7 +509,8 @@
       if (o.start && o.end) {
         if (!inRange(r.date, o.start, o.end)) return false;
       }
-      return true;
+      if (o.includeDeleted) return true;
+      return !r.deletedAt;
     }).sort((a, b) => toDate(b.date) - toDate(a.date));
   }
 
@@ -734,10 +554,19 @@
   // --------------------------------------------------
   // RENDER: LOGIN / SETUP
   // --------------------------------------------------
-  async function refreshBootstrap() {
-    state.needsSetup = false;
-    state.bootstrap = { ok:true, needsSetup:false, business: (CFG.BUSINESS||BUSINESS), barbers:[], settings:{}, gallery:[] };
-    return state.bootstrap;
+  async function restoreSession() {
+    try {
+      sbEnsure();
+      const { data } = await sb.auth.getSession();
+      if (data && data.session) {
+        await loadDataFromServer();
+        state.activeSection = state.currentUser && state.currentUser.role === 'admin' ? 'section-admin' : 'section-barbero';
+        return true;
+      }
+    } catch (e) {
+      console.warn('Sin sesión:', e);
+    }
+    return false;
   }
 
   function renderLogin() {
@@ -749,7 +578,7 @@
     const email = $('login-email'); if (email) email.value = email.value || '';
     const pass = $('login-password'); if (pass) pass.value = '';
     const err = $('login-error'); if (err) err.textContent = '';
-    if (map) map.href = (CFG.BUSINESS && CFG.BUSINESS.mapUrl) || BUSINESS.mapUrl;
+    if (map) map.href = safeHttpUrl((CFG.BUSINESS && CFG.BUSINESS.mapUrl) || BUSINESS.mapUrl, '#');
   }
 
 
@@ -768,11 +597,6 @@
       const { error } = await sb.auth.signInWithPassword({ email, password });
       if (error) { errorEl.textContent = 'Correo o contraseña incorrectos.'; return; }
       await loadDataFromServer();
-      if (state.currentUser && state.currentUser.active === false) {
-        await sb.auth.signOut();
-        errorEl.textContent = 'Este usuario está inactivo. Consultá con el administrador.';
-        return;
-      }
       state.activeSection = state.currentUser.role === 'admin' ? 'section-admin' : 'section-barbero';
       showApp();
       toast('Hola, ' + (state.currentUser.name || 'bienvenido') + '.', 'success');
@@ -796,32 +620,12 @@
     renderLogin();
   }
 
-  function renderUserAvatar(elm, barber) {
-    elm.textContent = '';
-    elm.style.backgroundImage = '';
-    elm.classList.remove('has-photo');
-    if (barber && barber.photo) {
-      const img = document.createElement('img');
-      img.src = barber.photo;
-      img.alt = 'Foto de ' + barberDisplayName(barber);
-      img.className = 'avatar-img';
-      elm.appendChild(img);
-      elm.classList.add('has-photo');
-    } else {
-      elm.textContent = barberInitials(barber);
-    }
-  }
-
-  function readPhotoFile(file) {
-    return new Promise((resolve, reject) => {
-      if (!file) { resolve(null); return; }
-      if (!file.type || !file.type.startsWith('image/')) { reject(new Error('El archivo debe ser una imagen.')); return; }
-      if (file.size > 800 * 1024) { reject(new Error('La foto es muy grande. Usa una imagen de hasta 800 KB.')); return; }
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error('No se pudo leer la foto.'));
-      reader.readAsDataURL(file);
-    });
+  function renderUserAvatar(avatarEl, profile) {
+    if (!profile) { avatarEl.textContent = ''; return; }
+    const initials = (profile.name || "").match(/\b(\w)/g) || [];
+    const text = (initials.length ? initials.slice(0, 2).join('') : '—').toUpperCase();
+    avatarEl.textContent = text;
+    avatarEl.className = 'avatar-sm';
   }
 
   function renderApp() {
@@ -837,8 +641,8 @@
       btn.style.display = isAdmin ? '' : 'none';
     });
 
-    // Si un barbero intenta estar en sección admin
-    if (!isAdmin && (state.activeSection === 'section-admin' || state.activeSection === 'section-config')) {
+    // Si un barbero intenta estar en una sección de admin
+    if (!isAdmin && (state.activeSection === 'section-admin' || state.activeSection === 'section-config' || state.activeSection === 'section-maintenance')) {
       state.activeSection = 'section-barbero';
     }
 
@@ -856,6 +660,7 @@
     if (isAdmin) {
       renderAdminSection();
       renderConfigSection();
+      renderMaintenanceSection();
     }
   }
 
@@ -870,338 +675,112 @@
     const user = state.currentUser;
     if (!user) return;
 
-    $('barber-welcome').textContent = 'Hola, ' + user.name;
+    const period = state.barberPeriod || 'today';
+    const range = period === 'week' ? weekRangeSunSat() : todayRange();
+    const todayLabel = fmtDateLong(new Date());
+    const periodLabel = period === 'week' ? ('Semana: ' + weekLabelSunSat(range)) : ('Hoy: ' + todayLabel);
 
-    const now = new Date();
-    const todayRange = getPeriodRange('day', now);
-    const weekRange = getPeriodRange('week', now);
+    const myServices = state.data.services.filter((s) => s.active && s.barberId === user.id);
 
-    const todayRecords = getRecordsFiltered({ barberId: user.id, start: todayRange.start, end: todayRange.end });
-    const weekRecords = getRecordsFiltered({ barberId: user.id, start: weekRange.start, end: weekRange.end });
+    const set = (id,val)=>{ const n=$(id); if(n) n.textContent = val; };
+    const weekSum = sumRecords(getRecordsFiltered({ barberId: user.id, start: weekRangeSunSat().start, end: weekRangeSunSat().end }));
+    const todaySum = sumRecords(getRecordsFiltered({ barberId: user.id, start: todayRange().start, end: todayRange().end }));
+    set('barber-welcome', 'Hola, ' + (user.name || ''));
+    set('stat-barber-today', formatMoney(todaySum.barber));
+    set('stat-barber-today-count', String(todaySum.count) + (todaySum.count === 1 ? ' servicio' : ' servicios'));
+    set('stat-barber-week', formatMoney(weekSum.barber));
+    set('stat-barber-week-count', String(weekSum.count) + (weekSum.count === 1 ? ' servicio' : ' servicios'));
+    set('stat-barber-today-total', formatMoney(todaySum.total));
 
-    const todaySum = sumRecords(todayRecords);
-    const weekSum = sumRecords(weekRecords);
+    const grid = $('service-buttons') || $('service-grid');
+    if (grid) {
+      grid.innerHTML = '';
+      if (myServices.length === 0) {
+        const empty = el('div', { className: 'empty-state' });
+        empty.appendChild(el('p', { className: 'empty-state-title', text: 'Todavía no tenés servicios asignados' }));
+        empty.appendChild(el('p', { className: 'empty-state-text', text: 'Pedile al administrador que configure tus servicios y porcentajes.' }));
+        grid.appendChild(empty);
+      } else {
+        myServices.forEach((svc) => {
+          const calc = calcAmounts(svc, svc.price);
+          const btn = el('button', { className: 'service-btn', type: 'button', attrs: { 'data-service-id': svc.id } });
+          btn.appendChild(el('span', { className: 'service-name', text: svc.name }));
+          btn.appendChild(el('span', { className: 'service-price', text: formatMoney(svc.price) }));
+          btn.appendChild(el('span', { className: 'service-meta', text: 'Vos ganás: ' + formatMoney(calc.barberAmount) + ' (' + calc.barberPct + '%) · Barbería: ' + formatMoney(calc.shopAmount) }));
+          btn.appendChild(el('span', { className: 'service-cta', text: 'Registrar servicio' }));
+          btn.addEventListener('click', () => openRegisterModal(svc));
+          grid.appendChild(btn);
+        });
+      }
+    }
 
-    $('stat-barber-today').textContent = formatMoney(todaySum.barber);
-    $('stat-barber-today-count').textContent = todaySum.count + (todaySum.count === 1 ? ' servicio' : ' servicios');
-    $('stat-barber-week').textContent = formatMoney(weekSum.barber);
-    $('stat-barber-week-count').textContent = weekSum.count + (weekSum.count === 1 ? ' servicio' : ' servicios');
-    $('stat-barber-today-total').textContent = formatMoney(todaySum.total);
-
-    renderServiceButtons();
     renderLastRecord();
     renderBarberRecords();
   }
 
-  function renderServiceButtons() {
-    const container = $('service-buttons');
-    clearEl(container);
-    const services = state.data.services.filter((s) => s.active);
-
-    if (services.length === 0) {
-      container.appendChild(el('p', { className: 'service-empty', text: 'No hay servicios activos. El administrador puede agregar servicios en Configuración.' }));
-      return;
-    }
-
-    services.forEach((svc) => {
-      const btn = el('button', { className: 'service-btn', type: 'button' });
-      btn.addEventListener('click', () => openRegisterModal(svc));
-
-      const top = el('div', { className: 'service-btn-top' });
-      const name = el('span', { className: 'service-btn-name', text: svc.name });
-      const pct = el('span', { className: 'service-btn-type normal', text: (svc.barberPct ?? 50) + '% barbero' });
-      top.appendChild(name);
-      top.appendChild(pct);
-
-      const price = el('span', { className: 'service-btn-price', text: formatMoney(svc.price) });
-      const meta = el('span', { className: 'service-btn-meta', text: 'Tocá para registrar' });
-
-      btn.appendChild(top);
-      btn.appendChild(price);
-      btn.appendChild(meta);
-      container.appendChild(btn);
-    });
-  }
-
   function renderLastRecord() {
-    const container = $('last-record');
-    clearEl(container);
-
-    const rec = state.data.records.find((r) => r.id === state.lastRecordId);
-    if (!rec) {
-      container.className = 'last-record empty-state';
-      container.appendChild(el('p', { className: 'muted', text: 'Todavía no registraste ningún servicio en esta sesión.' }));
+    const box = $('last-record');
+    if (!box) return;
+    clearEl(box);
+    const user = state.currentUser;
+    if (!user) return;
+    let r = null;
+    if (state.lastRecordId) {
+      const found = state.data.records.find(x => x.id === state.lastRecordId && x.barberId === user.id) || null;
+      if (found && !found.deletedAt) r = found;
+    }
+    if (!r) {
+      const mine = getRecordsFiltered({ barberId: user.id }); // excluye borrados
+      r = mine[0] || null;
+    }
+    if (!r) {
+      box.classList.add('empty-state');
+      box.appendChild(el('p', { className: 'empty-state-title', text: 'Todavía no registraste servicios' }));
+      box.appendChild(el('p', { className: 'empty-state-text', text: 'Cuando toques un servicio, va a aparecer acá.' }));
       return;
     }
-
-    container.className = 'last-record';
-    const card = el('div', { className: 'last-record-card' });
-
-    const main = el('div', { className: 'last-record-main' });
-    const left = el('div');
-    left.appendChild(el('p', { className: 'last-record-service', text: rec.serviceName }));
-    left.appendChild(el('p', { className: 'last-record-time', text: formatDateTime(rec.date) + ' · ' + rec.barberName }));
-    const lastClient = clientDisplayName(rec);
-    left.appendChild(el('p', { className: 'last-record-time' }, [
-      paymentLabel(rec) + (lastClient ? ' · Cliente: ' + lastClient : '')
-    ]));
-    const total = el('div', { className: 'last-record-total', text: formatMoney(rec.price) });
-    main.appendChild(left);
-    main.appendChild(total);
-
+    box.classList.remove('empty-state');
+    box.appendChild(el('div', { className: 'last-record-main', html:
+      '<p class="last-record-name">' + escapeHTML(r.serviceName) + '</p>' +
+      '<p class="last-record-date">' + escapeHTML(formatDateTime(r.date)) + '</p>'
+    }));
     const split = el('div', { className: 'last-record-split' });
-    const box1 = el('div', { className: 'split-box' });
-    box1.appendChild(el('span', { className: 'split-label', text: 'Tu parte (' + rec.barberPct + '%)' }));
-    box1.appendChild(el('span', { className: 'split-value', text: formatMoney(rec.barberAmount) }));
-    const box2 = el('div', { className: 'split-box' });
-    box2.appendChild(el('span', { className: 'split-label', text: 'Barbería (' + rec.shopPct + '%)' }));
-    box2.appendChild(el('span', { className: 'split-value', text: formatMoney(rec.shopAmount) }));
-    split.appendChild(box1);
-    split.appendChild(box2);
-
-    card.appendChild(main);
-    card.appendChild(split);
-    container.appendChild(card);
+    const mk = (label,value,gold)=>{ const b=el('div',{className:'split-box'}); b.appendChild(el('span',{className:'split-label',text:label})); b.appendChild(el('span',{className:'split-value'+(gold?' td-gold':''),text:value})); return b; };
+    split.appendChild(mk('Total', formatMoney(r.price)));
+    split.appendChild(mk('Tu parte', formatMoney(r.barberAmount), true));
+    split.appendChild(mk('Barbería', formatMoney(r.shopAmount)));
+    box.appendChild(split);
   }
 
   function renderBarberRecords() {
     const user = state.currentUser;
-    const tbody = $('barber-records-body');
-    const empty = $('barber-records-empty');
-    clearEl(tbody);
-
-    const range = getPeriodRange(state.barberPeriod, new Date());
+    if(!user) return;
+    const filter = $('barber-filter-period');
+    const period = (filter && filter.value) ? filter.value : (state.barberPeriod || 'today');
+    state.barberPeriod = period;
+    const range = period === 'week' ? weekRangeSunSat() : todayRange();
     const records = getRecordsFiltered({ barberId: user.id, start: range.start, end: range.end });
-
-    if (records.length === 0) {
-      empty.classList.remove('hidden');
-      return;
-    }
-    empty.classList.add('hidden');
-
+    const tbody = $('barber-records-body');
+    if(!tbody) return;
+    tbody.innerHTML = '';
+    const empty = $('barber-records-empty');
+    if (empty) empty.classList.toggle('hidden', records.length !== 0);
     records.forEach((r) => {
       const tr = el('tr');
-
-      tr.appendChild(el('td', { className: 'td-muted', text: formatDateTime(r.date) }));
-      const serviceTd = el('td', { className: 'td-strong' });
-      serviceTd.appendChild(el('div', { text: r.serviceName }));
-      const clientName = clientDisplayName(r);
-      if (clientName) serviceTd.appendChild(el('div', { className: 'td-client', text: 'Cliente: ' + clientName }));
-      tr.appendChild(serviceTd);
-      const payTd = el('td');
-      payTd.appendChild(paymentPill(r));
-      tr.appendChild(payTd);
-      tr.appendChild(el('td', { className: 'td-num', text: formatMoney(r.price) }));
-      tr.appendChild(el('td', { className: 'td-num td-gold', text: formatMoney(r.barberAmount) }));
-      tr.appendChild(el('td', { className: 'td-num', text: formatMoney(r.shopAmount) }));
-
-      const actionsTd = el('td', { className: 'td-actions' });
-      const delBtn = el('button', { className: 'table-btn table-btn-danger', type: 'button', text: 'Borrar', 'aria-label': 'Borrar registro: ' + r.serviceName + ' del ' + formatDateTime(r.date) });
-      delBtn.addEventListener('click', () => confirmDeleteRecord(r));
-      actionsTd.appendChild(delBtn);
-      tr.appendChild(actionsTd);
-
+      if (state.lastRecordId === r.id) tr.classList.add('row-highlight');
+      tr.appendChild(el('td', { text: formatDateTime(r.date) }));
+      tr.appendChild(el('td', { html: '<span class="td-strong">' + escapeHTML(r.serviceName) + '</span>' }));
+      tr.appendChild(el('td', { html: renderPaymentBadge(r) }));
+      tr.appendChild(el('td', { className: 'td-money', text: formatMoney(r.price) }));
+      tr.appendChild(el('td', { className: 'td-money positive', text: formatMoney(r.barberAmount) }));
+      tr.appendChild(el('td', { className: 'td-money muted-money', text: formatMoney(r.shopAmount) }));
+      const tdAction = el('td', { className: 'td-actions' });
+      const del = el('button', { className: 'btn btn-ghost btn-small btn-danger-text', type: 'button', text: 'Borrar' });
+      del.addEventListener('click', () => confirmDeleteRecord(r));
+      tdAction.appendChild(del);
+      tr.appendChild(tdAction);
       tbody.appendChild(tr);
     });
-  }
-  // --------------------------------------------------
-  // MODAL
-  // --------------------------------------------------
-  let lastModalTrigger = null;
-  function getFocusable(container) {
-    return Array.from(container.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
-      .filter((el) => !el.disabled && el.offsetParent !== null);
-  }
-  function openModal({ eyebrow, title, bodyNodes, footerNodes }) {
-    lastModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    $('modal-eyebrow').textContent = eyebrow || '';
-    $('modal-title').textContent = title || '';
-    const body = $('modal-body');
-    const footer = $('modal-footer');
-    clearEl(body);
-    clearEl(footer);
-    (bodyNodes || []).forEach((n) => body.appendChild(n));
-    (footerNodes || []).forEach((n) => footer.appendChild(n));
-    $('modal-overlay').classList.remove('hidden');
-    $('modal-overlay').setAttribute('aria-hidden', 'false');
-    document.body.classList.add('modal-open');
-    const modalEl = $('modal-overlay').querySelector('.modal');
-    const focusables = getFocusable(modalEl);
-    const target = focusables.find((el) => !el.classList.contains('btn-icon')) || focusables[0] || $('modal-close');
-    if (target && target.focus) target.focus({ preventScroll: true });
-    if (modalEl) modalEl.scrollTop = 0;
-  }
-
-  function closeModal() {
-    $('modal-overlay').classList.add('hidden');
-    $('modal-overlay').setAttribute('aria-hidden', 'true');
-    document.body.classList.remove('modal-open');
-    clearEl($('modal-body'));
-    clearEl($('modal-footer'));
-    if (lastModalTrigger && document.contains(lastModalTrigger)) {
-      lastModalTrigger.focus();
-      lastModalTrigger = null;
-    }
-  }
-
-  function confirmDialog({ eyebrow, title, message, confirmLabel, confirmClass, onConfirm }) {
-    const msg = el('p', { className: 'modal-note', text: message });
-    const cancel = el('button', { className: 'btn btn-ghost', type: 'button', text: 'Cancelar' });
-    cancel.addEventListener('click', closeModal);
-    const confirm = el('button', { className: 'btn ' + (confirmClass || 'btn-primary'), type: 'button', text: confirmLabel || 'Confirmar' });
-    confirm.addEventListener('click', async () => {
-      closeModal();
-      onConfirm();
-    });
-    openModal({ eyebrow: eyebrow || 'Confirmar', title: title, bodyNodes: [msg], footerNodes: [cancel, confirm] });
-  }
-  // --------------------------------------------------
-  // REGISTRAR SERVICIO
-  // --------------------------------------------------
-  async function openRegisterModal(service) {
-    const user = state.currentUser;
-    if (!user) return;
-
-    const calc = calcAmounts(service, service.price);
-
-    const info = el('div', { className: 'last-record-card' });
-    const main = el('div', { className: 'last-record-main' });
-    const left = el('div');
-    left.appendChild(el('p', { className: 'last-record-service', text: service.name }));
-    left.appendChild(el('p', { className: 'last-record-time', text: 'Porcentaje de este servicio: ' + calc.barberPct + '% barbero / ' + calc.shopPct + '% barbería' }));
-    const total = el('div', { className: 'last-record-total', text: formatMoney(service.price) });
-    main.appendChild(left);
-    main.appendChild(total);
-
-    const split = el('div', { className: 'last-record-split' });
-    const box1 = el('div', { className: 'split-box' });
-    box1.appendChild(el('span', { className: 'split-label', text: 'Parte barbero (' + calc.barberPct + '%)' }));
-    box1.appendChild(el('span', { className: 'split-value', text: formatMoney(calc.barberAmount) }));
-    const box2 = el('div', { className: 'split-box' });
-    box2.appendChild(el('span', { className: 'split-label', text: 'Parte barbería (' + calc.shopPct + '%)' }));
-    box2.appendChild(el('span', { className: 'split-value', text: formatMoney(calc.shopAmount) }));
-    split.appendChild(box1);
-    split.appendChild(box2);
-    info.appendChild(main);
-    info.appendChild(split);
-
-    const note = el('p', { className: 'modal-note', text: 'Se va a guardar con la fecha y hora actual. Podés borrarlo después si te equivocaste.' });
-
-    // Forma de pago
-    const payBox = el('div', { className: 'pay-box' });
-    payBox.appendChild(el('p', { className: 'field-label', text: '¿Cómo pagó el cliente?' }));
-    const payRow = el('div', { className: 'pay-row', attrs: { role: 'group', 'aria-label': 'Forma de pago' } });
-    const cashBtn = el('button', { className: 'pay-btn active', type: 'button', text: 'Efectivo' });
-    const transBtn = el('button', { className: 'pay-btn', type: 'button', text: 'Transferencia' });
-    cashBtn.setAttribute('aria-pressed', 'true');
-    transBtn.setAttribute('aria-pressed', 'false');
-    payRow.appendChild(cashBtn);
-    payRow.appendChild(transBtn);
-    payBox.appendChild(payRow);
-
-    // Nombre del cliente (solo para transferencias)
-    const clientBox = el('div', { className: 'client-box hidden' });
-    const clientGrid = el('div', { className: 'client-grid' });
-    const clientFirstField = el('label', { className: 'field' });
-    clientFirstField.appendChild(el('span', { className: 'field-label', text: 'Nombre del cliente' }));
-    const clientFirstInput = el('input', { className: 'input', attrs: { type: 'text', maxlength: '40', placeholder: 'Ej.: Lucía', autocomplete: 'off' } });
-    clientFirstField.appendChild(clientFirstInput);
-    const clientLastField = el('label', { className: 'field' });
-    clientLastField.appendChild(el('span', { className: 'field-label', text: 'Apellido del cliente' }));
-    const clientLastInput = el('input', { className: 'input', attrs: { type: 'text', maxlength: '40', placeholder: 'Ej.: Gómez', autocomplete: 'off' } });
-    clientLastField.appendChild(clientLastInput);
-    clientGrid.appendChild(clientFirstField);
-    clientGrid.appendChild(clientLastField);
-    clientBox.appendChild(clientGrid);
-    clientBox.appendChild(el('p', { className: 'field-hint', text: 'Se anota junto al servicio para reconocer la transferencia.' }));
-
-    let paymentMethod = 'efectivo';
-    const setPayment = (value) => {
-      paymentMethod = value;
-      const isTransfer = value === 'transferencia';
-      cashBtn.classList.toggle('active', !isTransfer);
-      transBtn.classList.toggle('active', isTransfer);
-      cashBtn.setAttribute('aria-pressed', isTransfer ? 'false' : 'true');
-      transBtn.setAttribute('aria-pressed', isTransfer ? 'true' : 'false');
-      clientBox.classList.toggle('hidden', !isTransfer);
-      if (isTransfer) clientFirstInput.focus();
-    };
-    cashBtn.addEventListener('click', () => setPayment('efectivo'));
-    transBtn.addEventListener('click', () => setPayment('transferencia'));
-
-    const cancel = el('button', { className: 'btn btn-ghost', type: 'button', text: 'Cancelar' });
-    cancel.addEventListener('click', closeModal);
-    const confirm = el('button', { className: 'btn btn-primary', type: 'button', text: 'Registrar servicio' });
-    confirm.addEventListener('click', async () => {
-      const isTransfer = paymentMethod === 'transferencia';
-      const payload = {
-        date: nowISO(),
-        barber_id: user.id,
-        barber_name: barberDisplayName(user),
-        service_id: service.id,
-        service_name: service.name,
-        price: Math.round(Number(service.price) || 0),
-        barber_pct: calc.barberPct,
-        shop_pct: calc.shopPct,
-        barber_amount: calc.barberAmount,
-        shop_amount: calc.shopAmount,
-        payment_method: isTransfer ? 'transferencia' : 'efectivo',
-        client_first: isTransfer ? clientFirstInput.value.trim() : '',
-        client_last: isTransfer ? clientLastInput.value.trim() : ''
-      };
-      try {
-        const { error } = await sbEnsure().from('records').insert(payload);
-        if (error) throw error;
-        closeModal();
-        await loadDataFromServer();
-        renderApp();
-        toast('Servicio registrado: ' + service.name + (isTransfer ? ' (transferencia)' : ''), 'success');
-      } catch (err) {
-        console.error(err);
-        toast('No se pudo guardar el servicio. Revisá tu conexión.', 'error');
-      }
-    });
-
-    openModal({
-      eyebrow: 'Registrar servicio',
-      title: service.name,
-      bodyNodes: [info, payBox, clientBox, note],
-      footerNodes: [cancel, confirm]
-    });
-  }
-  // --------------------------------------------------
-  // ELIMINAR / CORREGIR REGISTROS
-  // --------------------------------------------------
-  async function confirmDeleteRecord(record) {
-    confirmDialog({
-      eyebrow: 'Borrar registro',
-      title: '¿Borrar este servicio?',
-      message: 'Se va a eliminar "' + record.serviceName + '" (' + formatMoney(record.price) + ') de ' + formatDateTime(record.date) + '. Esta acción no se puede deshacer.',
-      confirmLabel: 'Sí, borrar',
-      confirmClass: 'btn-danger',
-      onConfirm: async () => {
-        try {
-          const { error } = await sbEnsure().from('records').delete().eq('id', record.id);
-          if (error) throw error;
-          if (state.lastRecordId === record.id) state.lastRecordId = null;
-          await loadDataFromServer();
-          renderApp();
-          toast('Registro eliminado.', 'success');
-        } catch (err) {
-          console.error(err);
-          toast('No se pudo borrar el registro.', 'error');
-        }
-      }
-    });
-  }
-
-
-  // --------------------------------------------------
-  // RENDER: PANEL ADMIN
-  // --------------------------------------------------
-  function periodLabel(period) {
-    const map = { day: 'Hoy', week: 'Esta semana', month: 'Este mes', quarter: 'Este trimestre', semester: 'Este semestre', year: 'Este año' };
-    return map[period] || 'Período';
   }
 
   function renderAdminSection() {
@@ -1352,6 +931,147 @@
     if ([...barberSelect.options].some((o) => o.value === previous)) barberSelect.value = previous;
   }
 
+  function periodLabel(period){
+    const map = { day:'Hoy', week:'Semana (dom-sáb)', month:'Mes', quarter:'Trimestre', semester:'Semestre', year:'Año' };
+    return map[period] || 'Período';
+  }
+
+  function openRegisterModal(service) {
+    const user = state.currentUser;
+    if(!user) return;
+    const calc = calcAmounts(service, service.price);
+    const wrap = el('div', { className: 'form-stack' });
+    wrap.appendChild(el('p', { className: 'modal-note', text: 'Servicio: ' + service.name + ' · Precio: ' + formatMoney(service.price) }));
+    const payField = el('label', { className: 'field' });
+    payField.appendChild(el('span', { className: 'field-label', text: 'Forma de pago' }));
+    const sel = el('select', { className: 'input', attrs: { id: 'reg-payment-method' } });
+    [['efectivo','Efectivo'],['transferencia','Transferencia']].forEach(([v,l])=>{ const o=el('option',{text:l}); o.value=v; sel.appendChild(o); });
+    payField.appendChild(sel);
+    wrap.appendChild(payField);
+
+    const clientWrap = el('div', { className: 'form-grid', attrs: { id:'reg-client-wrap', style:'display:none;' } });
+    const f1 = el('label',{className:'field'}); f1.appendChild(el('span',{className:'field-label',text:'Nombre del cliente'}));
+    const first = el('input',{className:'input', attrs:{type:'text', id:'reg-client-first', maxlength:'40', placeholder:'Nombre'}});
+    f1.appendChild(first);
+    const f2 = el('label',{className:'field'}); f2.appendChild(el('span',{className:'field-label',text:'Apellido del cliente'}));
+    const last = el('input',{className:'input', attrs:{type:'text', id:'reg-client-last', maxlength:'40', placeholder:'Apellido'}});
+    f2.appendChild(last);
+    clientWrap.appendChild(f1); clientWrap.appendChild(f2);
+    wrap.appendChild(clientWrap);
+    const err = el('p',{className:'form-error', attrs:{role:'alert'}});
+    wrap.appendChild(err);
+
+    const totals = el('div', { className: 'last-record-split' });
+    const mk = (label,value,gold)=>{ const b=el('div',{className:'split-box'}); b.appendChild(el('span',{className:'split-label',text:label})); b.appendChild(el('span',{className:'split-value'+(gold?' td-gold':''),text:value})); return b; };
+    totals.appendChild(mk('Vos ganás', formatMoney(calc.barberAmount), true));
+    totals.appendChild(mk('Barbería', formatMoney(calc.shopAmount)));
+    wrap.appendChild(totals);
+
+    sel.addEventListener('change', ()=>{ clientWrap.style.display = sel.value === 'transferencia' ? '' : 'none'; });
+
+    const cancel = el('button',{className:'btn btn-ghost', type:'button', text:'Cancelar'});
+    cancel.addEventListener('click', closeModal);
+    const save = el('button',{className:'btn btn-primary', type:'button', text:'Registrar'});
+    save.addEventListener('click', async ()=>{
+      err.textContent = '';
+      const paymentMethod = sel.value;
+      const isTransfer = paymentMethod === 'transferencia';
+      if (paymentMethod !== 'efectivo' && paymentMethod !== 'transferencia') {
+        err.textContent = 'Elegí una forma de pago válida.'; return;
+      }
+      if (!service || !service.id || service.barberId !== user.id || service.active === false) {
+        err.textContent = 'Este servicio ya no está disponible. Cerrá y recargá la página.'; return;
+      }
+      const clientFirst = isTransfer ? first.value.trim() : '';
+      const clientLast = isTransfer ? last.value.trim() : '';
+      if (isTransfer && (!clientFirst || !clientLast)) {
+        err.textContent = 'Para transferencia, cargá nombre y apellido del cliente.'; return;
+      }
+      if (clientFirst.length > 40 || clientLast.length > 40) {
+        err.textContent = 'El nombre del cliente es demasiado largo (máximo 40 caracteres).'; return;
+      }
+      try {
+        save.disabled = true;
+        const rec = buildRecord(user, service, paymentMethod, clientFirst, clientLast);
+        const { error } = await sbEnsure().from('records').insert({
+          barber_id: rec.barberId,
+          barber_name: rec.barberName,
+          service_id: rec.serviceId,
+          service_name: rec.serviceName,
+          price: rec.price,
+          barber_pct: rec.barberPct,
+          shop_pct: rec.shopPct,
+          barber_amount: rec.barberAmount,
+          shop_amount: rec.shopAmount,
+          payment_method: rec.paymentMethod,
+          client_first: rec.clientFirst || '',
+          client_last: rec.clientLast || '',
+          date: rec.date
+        });
+        if(error) throw error;
+        closeModal();
+        state.lastRecordId = null;
+        await loadDataFromServer();
+        const mine = state.data.records.filter(r=>r.barberId===user.id);
+        if(mine[0]) state.lastRecordId = mine[0].id;
+        renderApp();
+        toast('Servicio registrado: ' + service.name, 'success');
+      } catch(e2) {
+        console.error(e2);
+        const msg = (e2 && (e2.message || e2.error_description || e2.details)) ? (e2.message || e2.error_description || e2.details) : 'Revisá tu conexión.';
+        err.textContent = 'No se pudo guardar: ' + msg;
+        save.disabled = false;
+      }
+    });
+    openModal({eyebrow:'Registrar servicio', title: service.name, bodyNodes:[wrap], footerNodes:[cancel, save]});
+  }
+
+  function confirmDeleteRecord(r){
+    const isAdmin = !!(state.currentUser && state.currentUser.role === 'admin');
+    const isDeleted = !!r.deletedAt;
+    if (isDeleted && isAdmin) {
+      confirmDialog({
+        eyebrow:'Borrar definitivamente',
+        title:'¿Eliminar este registro para siempre?',
+        message:'Se eliminará definitivamente "' + (r.serviceName||'Servicio') + '" de ' + formatMoney(r.price) + '. No quedará en la contabilidad ni en el historial.',
+        confirmLabel:'Eliminar definitivamente',
+        confirmClass:'btn-danger',
+        onConfirm: async ()=>{
+          try{
+            const { error } = await sbEnsure().from('records').delete().eq('id', r.id);
+            if(error) throw error;
+            await loadDataFromServer();
+            renderApp();
+            toast('Registro eliminado definitivamente.', 'success');
+          }catch(e){ console.error(e); toast('No se pudo eliminar definitivamente: ' + ((e&&e.message)||'error'), 'error'); }
+        }
+      });
+      return;
+    }
+    confirmDialog({
+      eyebrow:'Borrar registro',
+      title:'¿Borrar este servicio?',
+      message:'Se marcará como borrado "' + (r.serviceName||'Servicio') + '" de ' + formatMoney(r.price) + '. No se sumará a la contabilidad y el administrador podrá verlo.',
+      confirmLabel:'Borrar',
+      confirmClass:'btn-danger',
+      onConfirm: async ()=>{
+        try{
+          const who = state.currentUser || {};
+          const { error } = await sbEnsure().from('records').update({
+            deleted_at: new Date().toISOString(),
+            deleted_by: who.id || null,
+            deleted_by_name: barberDisplayName(who) || ''
+          }).eq('id', r.id);
+          if(error) throw error;
+          if (state.lastRecordId === r.id) state.lastRecordId = null;
+          await loadDataFromServer();
+          renderApp();
+          toast('Registro borrado. Quedó anotado para el administrador.', 'success');
+        }catch(e){ console.error(e); toast('No se pudo borrar el registro: ' + ((e&&e.message)||'error'), 'error'); }
+      }
+    });
+  }
+
   function renderAdminRecords() {
     renderAdminFilters();
 
@@ -1365,7 +1085,8 @@
     const records = getRecordsFiltered({
       start: range.start,
       end: range.end,
-      barberId: barberId === 'all' ? '' : barberId
+      barberId: barberId === 'all' ? '' : barberId,
+      includeDeleted: true
     });
 
     if (records.length === 0) {
@@ -1376,12 +1097,17 @@
 
     records.forEach((r) => {
       const tr = el('tr');
+      if (r.deletedAt) tr.classList.add('row-deleted');
       tr.appendChild(el('td', { className: 'td-muted', text: formatDateTime(r.date) }));
       tr.appendChild(el('td', { text: r.barberName }));
       const serviceTd = el('td', { className: 'td-strong' });
       serviceTd.appendChild(el('div', { text: r.serviceName }));
       const clientName = clientDisplayName(r);
       if (clientName) serviceTd.appendChild(el('div', { className: 'td-client', text: 'Cliente: ' + clientName }));
+      if (r.deletedAt) {
+        const who = r.deletedByName ? (' por ' + r.deletedByName) : '';
+        serviceTd.appendChild(el('div', { className: 'td-client td-deleted-note', text: 'BORRADO' + who + ' · ' + formatDateTime(r.deletedAt) }));
+      }
       tr.appendChild(serviceTd);
       const payTd = el('td');
       payTd.appendChild(paymentPill(r));
@@ -1391,7 +1117,7 @@
       tr.appendChild(el('td', { className: 'td-num', text: formatMoney(r.shopAmount) }));
 
       const actions = el('td', { className: 'td-actions' });
-      const delBtn = el('button', { className: 'table-btn table-btn-danger', type: 'button', text: 'Borrar', 'aria-label': 'Borrar registro: ' + r.serviceName + ' de ' + r.barberName + ' del ' + formatDateTime(r.date) });
+      const delBtn = el('button', { className: 'table-btn table-btn-danger', type: 'button', text: r.deletedAt ? 'Eliminar definitivo' : 'Borrar', 'aria-label': (r.deletedAt ? 'Eliminar definitivamente' : 'Borrar registro') + ': ' + r.serviceName + ' de ' + r.barberName + ' del ' + formatDateTime(r.date) });
       delBtn.addEventListener('click', () => confirmDeleteRecord(r));
       actions.appendChild(delBtn);
       tr.appendChild(actions);
@@ -1497,6 +1223,8 @@
     cancel.addEventListener('click', closeModal);
     const confirm = el('button', { className: 'btn btn-primary', type: 'button', text: 'Guardar cierre semanal' });
     confirm.addEventListener('click', async () => {
+      if (confirm.disabled) return;
+      confirm.disabled = true;
       const payload = {
         date: nowISO(),
         week_start: range.start.toISOString().slice(0,10),
@@ -1529,7 +1257,8 @@
         toast('Cierre semanal guardado.', 'success');
       } catch (err) {
         console.error(err);
-        toast('No se pudo guardar el cierre.', 'error');
+        confirm.disabled = false;
+        toast('No se pudo guardar el cierre: ' + ((err && err.message) ? err.message : 'error'), 'error');
       }
     });
     openModal({ eyebrow: 'Cierre semanal', title: 'Cerrar semana', bodyNodes: [body], footerNodes: [cancel, confirm] });
@@ -1540,7 +1269,6 @@
   function renderConfigSection() {
     renderBarbersConfig();
     renderServicesConfig();
-    renderPlansConfig();
     renderBusinessInfo();
   }
 
@@ -1557,9 +1285,7 @@
       renderUserAvatar(avatar, b);
       const nameBox = el('div');
       nameBox.appendChild(el('div', { className: 'td-strong', text: barberDisplayName(b) }));
-      if (state.currentUser && state.currentUser.id === b.id) {
-        nameBox.appendChild(el('div', { className: 'td-muted', text: 'Tu perfil' }));
-      }
+      if (state.currentUser && state.currentUser.id === b.id) nameBox.appendChild(el('div', { className: 'td-muted', text: 'Tu perfil' }));
       profileWrap.appendChild(avatar);
       profileWrap.appendChild(nameBox);
       profileTd.appendChild(profileWrap);
@@ -1582,13 +1308,14 @@
           const otherAdmins = state.data.barbers.filter((x) => x.role === 'admin' && x.active && x.id !== b.id);
           if (otherAdmins.length === 0) { chk.checked = true; toast('Tiene que haber al menos un administrador activo.', 'warn'); return; }
         }
+        chk.disabled = true;
         try {
           const { error } = await sbEnsure().from('profiles').update({ active: chk.checked }).eq('id', b.id);
           if (error) throw error;
           b.active = chk.checked;
           if (state.currentUser && state.currentUser.id === b.id && !b.active) { toast('Tu usuario fue desactivado. Se cerró la sesión.', 'warn'); await logout(); return; }
           renderApp();
-        } catch (err) { console.error(err); chk.checked = !chk.checked; toast('No se pudo cambiar el estado.', 'error'); }
+        } catch (err) { console.error(err); chk.checked = !chk.checked; chk.disabled = false; toast('No se pudo cambiar el estado: ' + ((err && err.message) ? err.message : 'error'), 'error'); }
       });
       label.appendChild(chk);
       label.appendChild(el('span', { text: b.active ? 'Activo' : 'Inactivo' }));
@@ -1599,173 +1326,139 @@
       const editBtn = el('button', { className: 'table-btn', type: 'button', text: 'Editar', 'aria-label': 'Editar perfil: ' + barberDisplayName(b) });
       editBtn.addEventListener('click', () => openEditBarberModal(b, { self: state.currentUser && state.currentUser.id === b.id }));
       actions.appendChild(editBtn);
-      const delBtn = el('button', { className: 'table-btn table-btn-danger', type: 'button', text: 'Eliminar', 'aria-label': 'Eliminar perfil: ' + barberDisplayName(b) });
+      const delBtn = el('button', { className: 'table-btn ' + (b.active ? 'table-btn-danger' : ''), type: 'button', text: b.active ? 'Desactivar' : 'Reactivar', 'aria-label': (b.active ? 'Desactivar: ' : 'Reactivar: ') + barberDisplayName(b) });
       delBtn.addEventListener('click', () => {
+        if (!b.active) {
+          confirmDialog({
+            eyebrow: 'Barberos',
+            title: '¿Reactivar a ' + barberDisplayName(b) + '?',
+            message: 'Va a poder volver a entrar con su cuenta de Supabase.',
+            confirmLabel: 'Sí, reactivar',
+            onConfirm: async () => {
+              try {
+                const { error } = await sbEnsure().from('profiles').update({ active: true }).eq('id', b.id);
+                if (error) throw error;
+                await loadDataFromServer();
+                renderApp();
+                toast('Barbero reactivado.', 'success');
+              } catch (err) { console.error(err); toast('No se pudo reactivar: ' + ((err && err.message) ? err.message : 'error'), 'error'); }
+            }
+          });
+          return;
+        }
         if (b.role === 'admin') {
-          const otherAdmins = state.data.barbers.filter((x) => x.role === 'admin' && x.id !== b.id);
-          if (otherAdmins.length === 0) {
-            toast('No podés eliminar al único administrador.', 'warn');
-            return;
-          }
+          const otherAdmins = state.data.barbers.filter((x) => x.role === 'admin' && x.active && x.id !== b.id);
+          if (otherAdmins.length === 0) { toast('No podés desactivar al único administrador activo.', 'warn'); return; }
         }
         confirmDialog({
           eyebrow: 'Barberos',
           title: '¿Desactivar a ' + barberDisplayName(b) + '?',
-          message: 'En la versión en línea no se borra la cuenta (por seguridad). Se va a desactivar para que no pueda entrar. La cuenta/contraseña se administra en Supabase.',
+          message: 'Se va a desactivar para que no pueda entrar. La cuenta/contraseña se administra en Supabase.',
           confirmLabel: 'Sí, desactivar',
           confirmClass: 'btn-danger',
           onConfirm: async () => {
             try {
+              const wasCurrent = !!(state.currentUser && state.currentUser.id === b.id);
               const { error } = await sbEnsure().from('profiles').update({ active: false }).eq('id', b.id);
               if (error) throw error;
-              const wasCurrent = state.currentUser && state.currentUser.id === b.id;
+              if (wasCurrent) { await logout(); toast('Tu usuario fue desactivado. Se cerró la sesión.', 'warn'); return; }
               await loadDataFromServer();
-              if (wasCurrent) { await logout(); return; }
               renderApp();
               toast('Barbero desactivado.', 'success');
-            } catch (err) { console.error(err); toast('No se pudo desactivar.', 'error'); }
+            } catch (err) { console.error(err); toast('No se pudo desactivar: ' + ((err && err.message) ? err.message : 'error'), 'error'); }
           }
         });
       });
       actions.appendChild(delBtn);
       tr.appendChild(actions);
-
       tbody.appendChild(tr);
     });
   }
 
-    function openChangePasswordModal() {
-    const wrap = el('div', { className: 'form-stack' });
-    wrap.appendChild(el('p', { className: 'muted small', text: 'Cambiá tu contraseña de acceso. Debe tener al menos 8 caracteres. Esto no afecta a otros usuarios.' }));
-
-    const mkField = (labelText, inputEl) => { const f = el('label', { className: 'field' }); f.appendChild(el('span', { className: 'field-label', text: labelText })); f.appendChild(inputEl); return f; };
-    const p1 = el('input', { className: 'input', attrs: { type: 'password', minlength: '8', autocomplete: 'new-password', placeholder: 'Mínimo 8 caracteres' } });
-    const p2 = el('input', { className: 'input', attrs: { type: 'password', minlength: '8', autocomplete: 'new-password', placeholder: 'Repetí la contraseña' } });
-    wrap.appendChild(mkField('Nueva contraseña', p1));
-    wrap.appendChild(mkField('Confirmar contraseña', p2));
-    const err = el('p', { className: 'form-error', attrs: { role: 'alert' } });
-    wrap.appendChild(err);
-
-    const cancel = el('button', { className: 'btn btn-ghost', type: 'button', text: 'Cancelar' });
-    cancel.addEventListener('click', closeModal);
-    const save = el('button', { className: 'btn btn-primary', type: 'button', text: 'Guardar contraseña' });
-    save.addEventListener('click', async () => {
-      err.textContent = '';
-      const a = p1.value;
-      const b = p2.value;
-      if (!a || a.length < 8) { err.textContent = 'La contraseña debe tener al menos 8 caracteres.'; return; }
-      if (a !== b) { err.textContent = 'Las contraseñas no coinciden.'; return; }
-      save.disabled = true; save.textContent = 'Guardando...';
-      try {
-        const { error } = await sbEnsure().auth.updateUser({ password: a });
-        if (error) throw error;
-        closeModal();
-        toast('Contraseña actualizada.', 'success');
-      } catch (e) {
-        console.error(e);
-        err.textContent = (e && e.message) ? ('No se pudo cambiar: ' + e.message) : 'No se pudo cambiar la contraseña.';
-        save.disabled = false; save.textContent = 'Guardar contraseña';
-      }
-    });
-
-    openModal({ eyebrow: 'Mi cuenta', title: 'Cambiar mi contraseña', bodyNodes: [wrap], footerNodes: [cancel, save] });
-  }
-
-  async function openEditBarberModal(barber, options) {
-    const opts = options || {};
-    const isSelf = !!opts.self;
-    const current = state.data.barbers.find((x) => x.id === barber.id);
-    if (!current) return;
-
-    const wrap = el('div', { className: 'form-stack' });
-
-    const grid = el('div', { className: 'form-grid' });
-    const mkField = (labelText, inputEl) => { const f = el('label', { className: 'field' }); f.appendChild(el('span', { className: 'field-label', text: labelText })); f.appendChild(inputEl); return f; };
-    const firstInput = el('input', { className: 'input', attrs: { type: 'text', maxlength: '60' }, value: current.firstName || current.name || '' });
-    const phoneInput = el('input', { className: 'input', attrs: { type: 'tel', maxlength: '30', placeholder: 'Ej.: +595 991 000000' }, value: current.phone || '' });
-    const emailInput = el('input', { className: 'input', attrs: { type: 'email', maxlength: '120', placeholder: 'correo@ejemplo.com', ...(isSelf ? {} : {}) }, value: current.email || '' });
-    const roleSelect = el('select', { className: 'input' });
-    roleSelect.appendChild(el('option', { value: 'barbero', text: 'Barbero', selected: current.role !== 'admin' }));
-    roleSelect.appendChild(el('option', { value: 'admin', text: 'Administrador', selected: current.role === 'admin' }));
-    // Solo admin puede cambiar rol; el correo de acceso se administra en Supabase Auth
-    if (state.currentUser?.role !== 'admin') roleSelect.disabled = true;
-
-    grid.appendChild(mkField('Nombre (o seudónimo)', firstInput));
-    grid.appendChild(mkField('Teléfono', phoneInput));
-    grid.appendChild(mkField('Correo (solo referencia)', emailInput));
-    grid.appendChild(mkField('Rol', roleSelect));
-    wrap.appendChild(grid);
-    wrap.appendChild(el('p', { className: 'muted small', text: 'La contraseña/correo de acceso se cambia en Supabase (Authentication > Users). Acá se guarda el nombre, teléfono y rol del perfil.' }));
-    const err = el('p', { className: 'form-error', attrs: { role: 'alert' } });
-    wrap.appendChild(err);
-
-    const cancel = el('button', { className: 'btn btn-ghost', type: 'button', text: 'Cancelar' });
-    cancel.addEventListener('click', closeModal);
-    const save = el('button', { className: 'btn btn-primary', type: 'button', text: 'Guardar cambios' });
-    save.addEventListener('click', async () => {
-      const firstName = firstInput.value.trim();
-      const phone = phoneInput.value.trim();
-      const email = emailInput.value.trim();
-      const role = roleSelect.value === 'admin' ? 'admin' : 'barbero';
-      if (!firstName) { err.textContent = 'Escribí el nombre o seudónimo.'; return; }
-      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { err.textContent = 'El email no parece válido.'; return; }
-      if (current.role === 'admin' && role !== 'admin') {
-        const otherAdmins = state.data.barbers.filter((x) => x.role === 'admin' && x.active && x.id !== current.id);
-        if (otherAdmins.length === 0) { err.textContent = 'Tiene que haber al menos un administrador activo.'; return; }
-      }
-      try {
-        const payload = { name: firstName, phone, email, role };
-        const { error } = await sbEnsure().from('profiles').update(payload).eq('id', current.id);
-        if (error) throw error;
-        closeModal();
-        await loadDataFromServer();
-        renderApp();
-        toast(isSelf ? 'Tu perfil fue actualizado.' : 'Perfil actualizado.', 'success');
-      } catch (e2) {
-        console.error(e2);
-        err.textContent = 'No se pudo guardar. Revisá tu conexión o permisos.';
-      }
-    });
-
-    openModal({ eyebrow: 'Perfil', title: isSelf ? 'Mi perfil' : 'Editar perfil', bodyNodes: [wrap], footerNodes: [cancel, save] });
+  function getSelectedConfigBarber() {
+    const barbers = state.data.barbers.slice();
+    if (barbers.length === 0) return null;
+    if (!state.selectedConfigBarberId || !barbers.some((bb) => bb.id === state.selectedConfigBarberId)) {
+      state.selectedConfigBarberId = barbers[0].id;
+    }
+    return barbers.find((bb) => bb.id === state.selectedConfigBarberId) || barbers[0];
   }
 
   function renderServicesConfig() {
+    const sel = $('cfg-service-barber');
     const tbody = $('cfg-services-body');
     clearEl(tbody);
 
-    state.data.services.forEach((svc) => {
-      const tr = el('tr');
-      tr.appendChild(el('td', { className: 'td-strong', text: svc.name }));
-      tr.appendChild(el('td', { className: 'td-num', text: formatMoney(svc.price) }));
-      tr.appendChild(el('td', { className: 'td-num', text: clampPercent(svc.barberPct ?? 50) + '%' }));
-      tr.appendChild(el('td', { className: 'td-num', text: (100 - clampPercent(svc.barberPct ?? 50)) + '%' }));
+    const barbers = state.data.barbers.slice();
+    if (sel) {
+      clearEl(sel);
+      if (barbers.length === 0) {
+        sel.appendChild(el('option', { value: '', text: 'No hay barberos' }));
+      } else {
+        if (!state.selectedConfigBarberId || !barbers.some((bb) => bb.id === state.selectedConfigBarberId)) {
+          state.selectedConfigBarberId = barbers[0].id;
+        }
+        barbers.forEach((bb) => {
+          const opt = el('option', { value: bb.id, text: barberDisplayName(bb) + (bb.active ? '' : ' (inactivo)') });
+          if (bb.id === state.selectedConfigBarberId) opt.selected = true;
+          sel.appendChild(opt);
+        });
+        sel.onchange = () => { state.selectedConfigBarberId = sel.value; renderServicesConfig(); };
+      }
+    }
 
-      const activeTd = el('td');
+    const barber = getSelectedConfigBarber();
+    if (!barber) {
+      const tr = el('tr', { className: 'empty-row' });
+      tr.appendChild(el('td', { attrs: { colspan: '7' }, text: 'Primero creá un barbero (en Supabase) y después configurá sus servicios.' }));
+      tbody.appendChild(tr);
+      return;
+    }
+
+    const services = state.data.services.filter((sv) => sv.barberId === barber.id);
+    if (services.length === 0) {
+      const tr = el('tr', { className: 'empty-row' });
+      tr.appendChild(el('td', { attrs: { colspan: '7' }, text: 'Este barbero no tiene servicios configurados. Agregá uno abajo.' }));
+      tbody.appendChild(tr);
+      return;
+    }
+
+    services.forEach((svc) => {
+      const tr = el('tr');
+      tr.appendChild(el('td', { html: '<span class="td-strong">' + escapeHTML(svc.name) + '</span>' }));
+      tr.appendChild(el('td', { className: 'td-money', text: formatMoney(svc.price) }));
+      tr.appendChild(el('td', { text: String(svc.barberPct) + '%' }));
+      tr.appendChild(el('td', { className: 'td-muted', text: String(svc.shopPct) + '%' }));
+      const gains = calcAmounts(svc, svc.price);
+      tr.appendChild(el('td', { className: 'td-money positive', text: formatMoney(gains.barberAmount) }));
+
+      const tdActive = el('td');
       const label = el('label', { className: 'toggle' });
-      const chk = el('input', { type: 'checkbox', checked: svc.active, 'aria-label': 'Servicio activo: ' + svc.name });
+      const chk = el('input', { type: 'checkbox', checked: svc.active });
       chk.addEventListener('change', async () => {
+        chk.disabled = true;
         try {
           const { error } = await sbEnsure().from('services').update({ active: chk.checked }).eq('id', svc.id);
           if (error) throw error;
           svc.active = chk.checked;
-        } catch (err) { console.error(err); chk.checked = !chk.checked; toast('No se pudo actualizar el servicio.', 'error'); }
+          renderApp();
+        } catch (err) { console.error(err); chk.checked = !chk.checked; chk.disabled = false; toast('No se pudo actualizar el servicio: ' + ((err && err.message) ? err.message : 'error'), 'error'); }
       });
       label.appendChild(chk);
-      label.appendChild(el('span', { text: svc.active ? 'Sí' : 'No' }));
-      activeTd.appendChild(label);
-      tr.appendChild(activeTd);
+      label.appendChild(el('span', { text: svc.active ? 'Activo' : 'Inactivo' }));
+      tdActive.appendChild(label);
+      tr.appendChild(tdActive);
 
       const actions = el('td', { className: 'td-actions' });
-      const editBtn = el('button', { className: 'table-btn', type: 'button', text: 'Editar', 'aria-label': 'Editar servicio: ' + svc.name });
+      const editBtn = el('button', { className: 'table-btn', type: 'button', text: 'Editar' });
       editBtn.addEventListener('click', () => openEditServiceModal(svc));
       actions.appendChild(editBtn);
-      const delBtn = el('button', { className: 'table-btn table-btn-danger', type: 'button', text: 'Eliminar', 'aria-label': 'Eliminar servicio: ' + svc.name });
+      const delBtn = el('button', { className: 'table-btn table-btn-danger', type: 'button', text: 'Borrar' });
       delBtn.addEventListener('click', () => {
         confirmDialog({
           eyebrow: 'Servicios',
           title: '¿Eliminar "' + svc.name + '"?',
-          message: 'Se va a quitar este servicio del catálogo. Los registros anteriores se conservan.',
+          message: 'Se va a quitar este servicio de la lista de ' + barberDisplayName(barber) + '. Los registros anteriores se conservan.',
           confirmLabel: 'Sí, eliminar',
           confirmClass: 'btn-danger',
           onConfirm: async () => {
@@ -1775,90 +1468,96 @@
               await loadDataFromServer();
               renderApp();
               toast('Servicio eliminado.', 'success');
-            } catch (err) { console.error(err); toast('No se pudo eliminar (puede tener registros asociados). Podés desactivarlo.', 'error'); }
+            } catch (err) { console.error(err); toast('No se pudo eliminar: ' + ((err && err.message) || 'error') + '. Podés desactivarlo.', 'error'); }
           }
         });
       });
       actions.appendChild(delBtn);
       tr.appendChild(actions);
-
       tbody.appendChild(tr);
     });
   }
 
-  async function openEditServiceModal(svc) {
+  function openEditServiceModal(svc) {
     const wrap = el('div', { className: 'form-stack' });
-
     const nameField = el('label', { className: 'field' });
-    nameField.appendChild(el('span', { className: 'field-label', text: 'Nombre' }));
-    const nameInput = el('input', { className: 'input', attrs: { type: 'text', maxlength: '50' }, value: svc.name });
+    nameField.appendChild(el('span', { className: 'field-label', text: 'Nombre del servicio' }));
+    const nameInput = el('input', { className: 'input', attrs: { type: 'text', maxlength: '50' } });
+    nameInput.value = svc.name || '';
     nameField.appendChild(nameInput);
 
     const priceField = el('label', { className: 'field' });
     priceField.appendChild(el('span', { className: 'field-label', text: 'Precio (₲)' }));
-    const priceInput = el('input', { className: 'input', attrs: { type: 'number', min: '1', step: '1000' }, value: String(svc.price) });
+    const priceInput = el('input', { className: 'input', attrs: { type: 'number', min: '0', step: '1000' } });
+    priceInput.value = String(Number(svc.price) || 0);
     priceField.appendChild(priceInput);
 
+    const pctGrid = el('div', { className: 'form-grid' });
     const barberPctField = el('label', { className: 'field' });
     barberPctField.appendChild(el('span', { className: 'field-label', text: '% para el barbero' }));
-    const barberPctInput = el('input', { className: 'input', attrs: { type: 'number', min: '0', max: '100', step: '1' }, value: String(svc.barberPct ?? 50) });
+    const barberPctInput = el('input', { className: 'input', attrs: { type: 'number', min: '0', max: '100', step: '1' } });
+    barberPctInput.value = String(svc.barberPct != null ? svc.barberPct : 50);
     barberPctField.appendChild(barberPctInput);
-
     const shopPctField = el('label', { className: 'field' });
     shopPctField.appendChild(el('span', { className: 'field-label', text: '% para la barbería' }));
-    const shopPctInput = el('input', { className: 'input', attrs: { type: 'number', min: '0', max: '100', step: '1' }, value: String(100 - clampPercent(svc.barberPct ?? 50)) });
+    const shopPctInput = el('input', { className: 'input', attrs: { type: 'number', min: '0', max: '100', step: '1' } });
+    shopPctInput.value = String(100 - (svc.barberPct != null ? svc.barberPct : 50));
     shopPctField.appendChild(shopPctInput);
+    pctGrid.appendChild(barberPctField);
+    pctGrid.appendChild(shopPctField);
 
-    const hint = el('p', { className: 'field-hint', text: 'Si cambiás uno, el otro se ajusta para sumar 100%.' });
-    // Solo se ajusta el campo contrario: no reescribimos el que la persona está escribiendo.
-    const syncPct = (source) => {
-      const input = source === 'barber' ? barberPctInput : shopPctInput;
-      const other = source === 'barber' ? shopPctInput : barberPctInput;
-      const raw = input.value.trim();
-      if (raw === '' || Number.isNaN(Number(raw))) return;
-      other.value = String(100 - clampPercent(raw));
-    };
-    barberPctInput.addEventListener('input', () => syncPct('barber'));
-    shopPctInput.addEventListener('input', () => syncPct('shop'));
-
+    const hint = el('p', { className: 'field-hint', text: 'Ejemplo: 50 y 50 = mitad y mitad. Siempre suman 100%.' });
+    const preview = el('p', { className: 'muted small' });
     const err = el('p', { className: 'form-error', attrs: { role: 'alert' } });
+    function refreshSplitPreview() {
+      const price = Number(priceInput.value) || 0;
+      const barberPct = clampPercent(barberPctInput.value);
+      const shopPct = 100 - barberPct;
+      if (document.activeElement !== shopPctInput) shopPctInput.value = String(shopPct);
+      const barberAmount = Math.round(price * (barberPct / 100));
+      const shopAmount = price - barberAmount;
+      preview.textContent = 'Con este precio: barbero ' + formatMoney(barberAmount) + ' (' + barberPct + '%) · barbería ' + formatMoney(shopAmount) + ' (' + shopPct + '%).';
+    }
+    barberPctInput.addEventListener('input', () => { err.textContent = ''; refreshSplitPreview(); });
+    shopPctInput.addEventListener('input', () => { err.textContent = ''; const shop = clampPercent(shopPctInput.value); barberPctInput.value = String(100 - shop); refreshSplitPreview(); });
+    priceInput.addEventListener('input', refreshSplitPreview);
+    refreshSplitPreview();
 
-    wrap.appendChild(nameField);
-    wrap.appendChild(priceField);
-    wrap.appendChild(barberPctField);
-    wrap.appendChild(shopPctField);
-    wrap.appendChild(hint);
-    wrap.appendChild(err);
+    wrap.appendChild(nameField); wrap.appendChild(priceField); wrap.appendChild(pctGrid); wrap.appendChild(hint); wrap.appendChild(preview); wrap.appendChild(err);
 
     const cancel = el('button', { className: 'btn btn-ghost', type: 'button', text: 'Cancelar' });
     cancel.addEventListener('click', closeModal);
-    const save = el('button', { className: 'btn btn-primary', type: 'button', text: 'Guardar' });
+    const save = el('button', { className: 'btn btn-primary', type: 'button', text: 'Guardar cambios' });
     save.addEventListener('click', async () => {
       const name = nameInput.value.trim();
       const priceRaw = priceInput.value.trim();
       const price = Number(priceRaw);
-      const barberPctRaw = barberPctInput.value.trim();
-      const barberPctNum = Number(barberPctRaw);
+      const barberPctNum = Number(barberPctInput.value.trim());
       if (!name) { err.textContent = 'Escribí el nombre del servicio.'; nameInput.focus(); return; }
-      if (priceRaw === '' || Number.isNaN(price) || price <= 0) { err.textContent = 'Ingresá un precio mayor a 0.'; priceInput.focus(); return; }
-      if (barberPctRaw === '' || Number.isNaN(barberPctNum)) { err.textContent = 'Ingresá el % para el barbero (0 a 100).'; barberPctInput.focus(); return; }
-      if (barberPctNum < 0 || barberPctNum > 100) { err.textContent = 'El % para el barbero tiene que estar entre 0 y 100.'; barberPctInput.focus(); return; }
+      if (name.length > 50) { err.textContent = 'El nombre del servicio no puede superar los 50 caracteres.'; nameInput.focus(); return; }
+      if (!priceRaw || !isValidPriceValue(price)) { err.textContent = 'Ingresá un precio válido (entero, mayor a 0 y hasta 1.000.000.000).'; priceInput.focus(); return; }
+      if (!Number.isFinite(barberPctNum) || barberPctNum < 0 || barberPctNum > 100) { err.textContent = 'El % para el barbero tiene que estar entre 0 y 100.'; barberPctInput.focus(); return; }
       const barberPct = clampPercent(barberPctNum);
+      save.disabled = true;
       try {
-        const { error } = await sbEnsure().from('services').update({ name, price: Math.round(price), barber_pct: barberPct }).eq('id', svc.id);
+        const { error } = await sbEnsure().from('services').update({ name, price, barber_pct: barberPct }).eq('id', svc.id);
         if (error) throw error;
         closeModal();
         await loadDataFromServer();
         renderApp();
         toast('Servicio actualizado.', 'success');
-      } catch (e2) { console.error(e2); err.textContent = 'No se pudo guardar el servicio.'; }
+      } catch (e2) {
+        console.error(e2);
+        err.textContent = 'No se pudo guardar el servicio: ' + ((e2 && e2.message) ? e2.message : 'Revisá tu conexión.');
+        save.disabled = false;
+      }
     });
-
     openModal({ eyebrow: 'Servicios', title: 'Editar servicio', bodyNodes: [wrap], footerNodes: [cancel, save] });
   }
 
   async function handleAddService(e) {
     e.preventDefault();
+    const barber = getSelectedConfigBarber();
     const name = $('new-svc-name').value.trim();
     const priceRaw = $('new-svc-price').value.trim();
     const barberPctRaw = $('new-svc-barber-pct').value.trim();
@@ -1867,21 +1566,20 @@
     const msg = $('service-form-msg');
     msg.textContent = '';
     msg.className = 'form-msg';
-
+    if (!state.currentUser || state.currentUser.role !== 'admin') { msg.textContent = 'Solo el administrador puede configurar servicios.'; msg.classList.add('error'); return; }
+    if (!barber) { msg.textContent = 'Primero elegí un barbero.'; msg.classList.add('error'); return; }
     if (!name) { msg.textContent = 'Escribí el nombre del servicio.'; msg.classList.add('error'); return; }
-    if (!priceRaw || Number.isNaN(price) || price <= 0) { msg.textContent = 'Ingresá un precio válido mayor a 0.'; msg.classList.add('error'); return; }
-    if (barberPctRaw === '' || Number.isNaN(Number(barberPctRaw))) { msg.textContent = 'Ingresá el % para el barbero (0 a 100).'; msg.classList.add('error'); return; }
-    if (Number(barberPctRaw) < 0 || Number(barberPctRaw) > 100) { msg.textContent = 'El % para el barbero tiene que estar entre 0 y 100.'; msg.classList.add('error'); return; }
-    if (shopPctRaw !== '' && (Number.isNaN(Number(shopPctRaw)) || Number(shopPctRaw) < 0 || Number(shopPctRaw) > 100)) {
-      msg.textContent = 'El % para la barbería tiene que estar entre 0 y 100.';
-      msg.classList.add('error');
-      return;
-    }
-    const barberPct = clampPercent(Number(barberPctRaw));
-    const shopPct = 100 - barberPct;
-
+    if (name.length > 50) { msg.textContent = 'El nombre del servicio no puede superar los 50 caracteres.'; msg.classList.add('error'); return; }
+    if (!priceRaw || !isValidPriceValue(price)) { msg.textContent = 'Ingresá un precio válido (entero, mayor a 0 y hasta 1.000.000.000).'; msg.classList.add('error'); return; }
+    const barberPctNum = Number(barberPctRaw);
+    if (barberPctRaw === '' || !Number.isFinite(barberPctNum)) { msg.textContent = 'Ingresá el % para el barbero (0 a 100).'; msg.classList.add('error'); return; }
+    if (barberPctNum < 0 || barberPctNum > 100) { msg.textContent = 'El % para el barbero tiene que estar entre 0 y 100.'; msg.classList.add('error'); return; }
+    if (shopPctRaw !== '' && (!Number.isFinite(Number(shopPctRaw)) || Number(shopPctRaw) < 0 || Number(shopPctRaw) > 100)) { msg.textContent = 'El % para la barbería tiene que estar entre 0 y 100.'; msg.classList.add('error'); return; }
+    const barberPct = clampPercent(barberPctNum);
+    const submitBtn = e.currentTarget ? e.currentTarget.querySelector('button[type="submit"]') : null;
+    if (submitBtn) submitBtn.disabled = true;
     try {
-      const { error } = await sbEnsure().from('services').insert({ name, price: Math.round(price), barber_pct: barberPct, active: true });
+      const { error } = await sbEnsure().from('services').insert({ barber_id: barber.id, name, price, barber_pct: barberPct, active: true });
       if (error) throw error;
       $('new-svc-name').value = '';
       $('new-svc-price').value = '';
@@ -1889,99 +1587,439 @@
       $('new-svc-shop-pct').value = '';
       await loadDataFromServer();
       renderApp();
-      toast('Servicio agregado: ' + name, 'success');
+      toast('Servicio agregado a ' + barberDisplayName(barber) + ': ' + name, 'success');
     } catch (err) {
       console.error(err);
-      msg.textContent = 'No se pudo guardar el servicio. Revisá tu conexión.';
+      msg.textContent = 'No se pudo guardar el servicio: ' + ((err && err.message) ? err.message : 'Revisá tu conexión.');
       msg.classList.add('error');
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   }
 
-  function renderPlansConfig() {
-    const container = $('plans-list');
-    clearEl(container);
-    const plans = state.data.plans || [];
+  // --------------------------------------------------
+  // MANTENIMIENTO (SOLO ADMIN)
+  // --------------------------------------------------
+  function pad2(n){ return String(n).padStart(2, '0'); }
+  function fileStamp(d){
+    const x = d || new Date();
+    return x.getFullYear() + '-' + pad2(x.getMonth() + 1) + '-' + pad2(x.getDate()) + '_' + pad2(x.getHours()) + pad2(x.getMinutes());
+  }
+  function todayYMD(){
+    const d = new Date();
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+  function dateInputToCutoffISO(value){
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
+    if (!m) return '';
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
+    if (isNaN(d.getTime())) return '';
+    if (d.getFullYear() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) return '';
+    return d.toISOString();
+  }
+  function csvCell(value){
+    let str = value == null ? '' : String(value);
+    // Evitar que Excel/Sheets interpreten fórmulas escritas en nombres o clientes
+    if (/^[=+\-@\t\r]/.test(str) || /^\s+[=+\-@]/.test(str)) str = "'" + str;
+    if (/[";\r\n]/.test(str)) str = '"' + str.replace(/"/g, '""') + '"';
+    return str;
+  }
+  function csvText(rows){
+    return '\uFEFF' + rows.map((row) => row.map(csvCell).join(';')).join('\r\n') + '\r\n';
+  }
+  function downloadTextFile(filename, content, mime){
+    const blob = new Blob([content], { type: mime || 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      if (a.parentNode) a.parentNode.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 1000);
+  }
 
-    if (plans.length === 0) {
-      container.appendChild(el('p', { className: 'muted', text: 'No hay planes cargados.' }));
-      return;
-    }
-
-    plans.forEach((p) => {
-      const item = el('div', { className: 'plan-item' });
-      const left = el('div');
-      left.appendChild(el('p', { className: 'plan-name', text: p.name }));
-      left.appendChild(el('p', { className: 'plan-meta', text: p.qty + ' servicios · ' + formatMoney(p.unitPrice) + ' por servicio' }));
-      const right = el('div');
-      right.appendChild(el('p', { className: 'plan-total', text: formatMoney(p.qty * p.unitPrice) }));
-      const actions = el('div', { className: 'plan-actions' });
-      const del = el('button', { className: 'table-btn table-btn-danger', type: 'button', text: 'Quitar', 'aria-label': 'Quitar plan: ' + p.name });
-      del.addEventListener('click', async () => {
-        try {
-          const { error } = await sbEnsure().from('plans').delete().eq('id', p.id);
-          if (error) throw error;
-          await loadDataFromServer();
-          renderApp();
-          toast('Plan eliminado.', 'success');
-        } catch (err) { console.error(err); toast('No se pudo eliminar el plan.', 'error'); }
-      });
-      actions.appendChild(del);
-      right.appendChild(actions);
-      item.appendChild(left);
-      item.appendChild(right);
-      container.appendChild(item);
+  function exportRecordsCsv(){
+    const records = state.data.records
+      .filter((r) => !r.deletedAt)
+      .slice()
+      .sort((a, b) => toDate(b.date) - toDate(a.date));
+    const rows = [[
+      'Fecha y hora', 'Barbero', 'Servicio', 'Cliente', 'Forma de pago',
+      'Total (Gs)', '% barbero', 'Parte barbero (Gs)', 'Parte barbería (Gs)'
+    ]];
+    records.forEach((r) => {
+      const isTransfer = r.paymentMethod === 'transferencia';
+      rows.push([
+        formatDateTime(r.date),
+        r.barberName || '',
+        r.serviceName || '',
+        isTransfer ? clientDisplayName(r) : '',
+        isTransfer ? 'Transferencia' : 'Efectivo',
+        Number(r.price) || 0,
+        Number(r.barberPct) || 0,
+        Number(r.barberAmount) || 0,
+        Number(r.shopAmount) || 0
+      ]);
     });
+    downloadTextFile('titi-registros-' + fileStamp() + '.csv', csvText(rows), 'text/csv;charset=utf-8');
+    toast('Registros exportados: ' + records.length + '.', 'success');
+  }
+
+  function exportClosuresCsv(){
+    const closures = (state.data.closures || [])
+      .slice()
+      .sort((a, b) => toDate(b.date) - toDate(a.date));
+    const rows = [[
+      'Fecha de cierre', 'Semana', 'Total (Gs)', 'Efectivo (Gs)', 'Transferencia (Gs)',
+      'Parte barbería (Gs)', 'Parte barberos (Gs)', 'Servicios'
+    ]];
+    closures.forEach((c) => {
+      rows.push([
+        formatDateTime(c.date),
+        c.weekLabel || '',
+        Number(c.total) || 0,
+        c.cash == null ? '' : Number(c.cash) || 0,
+        c.transfer == null ? '' : Number(c.transfer) || 0,
+        Number(c.shop) || 0,
+        Number(c.barber) || 0,
+        Number(c.count) || 0
+      ]);
+    });
+    downloadTextFile('titi-cierres-' + fileStamp() + '.csv', csvText(rows), 'text/csv;charset=utf-8');
+    toast('Cierres exportados: ' + closures.length + '.', 'success');
+  }
+
+  function buildBackup(){
+    const u = state.currentUser || {};
+    return {
+      app: 'Titi Gestión en línea',
+      version: 1,
+      exported_at: new Date().toISOString(),
+      exported_by: { id: u.id || '', name: u.name || '', email: u.email || '' },
+      business: state.data.business || (state.data.settings && state.data.settings.business) || null,
+      settings: state.data.settings || null,
+      services: state.data.services || [],
+      profiles: (state.data.barbers || []).map((b) => ({
+        id: b.id, name: b.name, role: b.role, active: b.active, phone: b.phone, email: b.email
+      })),
+      records: state.data.records || [],
+      closures: state.data.closures || []
+    };
+  }
+  function exportBackup(){
+    const backup = buildBackup();
+    downloadTextFile('titi-respaldo-' + fileStamp() + '.json', JSON.stringify(backup, null, 2), 'application/json;charset=utf-8');
+    return backup;
+  }
+
+  function getCutoffInfo(dateValue, items){
+    const value = String(dateValue || '');
+    if (!value) return { valid: false, reason: 'empty', count: 0, iso: '' };
+    if (value > todayYMD()) return { valid: false, reason: 'future', count: 0, iso: '' };
+    const iso = dateInputToCutoffISO(value);
+    if (!iso) return { valid: false, reason: 'empty', count: 0, iso: '' };
+    const cutoff = new Date(iso);
+    const count = (items || []).filter((it) => toDate(it.date) < cutoff).length;
+    return { valid: true, reason: '', count: count, iso: iso };
+  }
+
+  function renderMaintenanceSection(){
+    const user = state.currentUser;
+    if (!user || user.role !== 'admin') return;
+    const today = todayYMD();
+    const trash = state.data.records.filter((r) => r.deletedAt).length;
+    const inactive = state.data.services.filter((sv) => !sv.active).length;
+    const setText = (id, v) => { const n = $(id); if (n) n.textContent = String(v); };
+    setText('maint-trash-count', trash);
+    setText('maint-inactive-services-count', inactive);
+    const trashBtn = $('maint-purge-trash');
+    if (trashBtn) trashBtn.disabled = trash === 0;
+    const inactiveBtn = $('maint-purge-inactive-services');
+    if (inactiveBtn) inactiveBtn.disabled = inactive === 0;
+
+    const recInput = $('maint-records-before');
+    const recInfo = $('maint-records-before-info');
+    const recBtn = $('maint-purge-records-before');
+    if (recInput) recInput.max = today;
+    const rec = getCutoffInfo(recInput ? recInput.value : '', state.data.records);
+    if (recInfo) {
+      if (rec.reason === 'future') recInfo.textContent = 'La fecha no puede ser posterior a hoy.';
+      else if (!rec.valid) recInfo.textContent = 'Elegí una fecha para ver cuántos registros se borrarían (se borran los anteriores a ese día, sin incluirlo).';
+      else recInfo.textContent = (rec.count === 1
+        ? 'Se borraría 1 registro anterior al '
+        : 'Se borrarían ' + rec.count + ' registros anteriores al ') + formatDate(rec.iso) + ' (incluye los de la papelera).';
+    }
+    if (recBtn) recBtn.disabled = !rec.valid || rec.count === 0;
+
+    const cloInput = $('maint-closures-before');
+    const cloInfo = $('maint-closures-before-info');
+    const cloBtn = $('maint-purge-closures-before');
+    if (cloInput) cloInput.max = today;
+    const clo = getCutoffInfo(cloInput ? cloInput.value : '', state.data.closures || []);
+    if (cloInfo) {
+      if (clo.reason === 'future') cloInfo.textContent = 'La fecha no puede ser posterior a hoy.';
+      else if (!clo.valid) cloInfo.textContent = 'Elegí una fecha para ver cuántos cierres se borrarían (se borran los anteriores a ese día, sin incluirlo).';
+      else cloInfo.textContent = (clo.count === 1
+        ? 'Se borraría 1 cierre anterior al '
+        : 'Se borrarían ' + clo.count + ' cierres anteriores al ') + formatDate(clo.iso) + '.';
+    }
+    if (cloBtn) cloBtn.disabled = !clo.valid || clo.count === 0;
+  }
+
+  async function rpcCount(fnName, args){
+    const res = args ? await sbEnsure().rpc(fnName, args) : await sbEnsure().rpc(fnName);
+    if (res.error) throw res.error;
+    return Number(res.data) || 0;
+  }
+
+  function openPurgeConfirm(opts){
+    const wrap = el('div', { className: 'form-stack' });
+    wrap.appendChild(el('p', { className: 'modal-note', text: opts.summary || '' }));
+    wrap.appendChild(el('p', { className: 'muted small', text: 'Antes de borrar se descarga un respaldo completo (JSON). Para confirmar, escribí BORRAR y tu contraseña actual.' }));
+
+    const f1 = el('label', { className: 'field' });
+    f1.appendChild(el('span', { className: 'field-label', text: 'Tu contraseña actual' }));
+    const passInput = el('input', { className: 'input', attrs: { type: 'password', autocomplete: 'current-password', placeholder: 'Contraseña' } });
+    f1.appendChild(passInput);
+
+    const f2 = el('label', { className: 'field' });
+    f2.appendChild(el('span', { className: 'field-label', text: 'Escribí BORRAR para confirmar' }));
+    const wordInput = el('input', { className: 'input', attrs: { type: 'text', autocomplete: 'off', autocapitalize: 'characters', placeholder: 'BORRAR' } });
+    f2.appendChild(wordInput);
+
+    const err = el('p', { className: 'form-error', attrs: { role: 'alert' } });
+    wrap.appendChild(f1); wrap.appendChild(f2); wrap.appendChild(err);
+
+    const cancel = el('button', { className: 'btn btn-ghost', type: 'button', text: 'Cancelar' });
+    cancel.addEventListener('click', closeModal);
+    const ok = el('button', { className: 'btn btn-danger', type: 'button', text: opts.confirmLabel || 'Borrar' });
+    ok.addEventListener('click', async () => {
+      if (ok.disabled) return;
+      err.textContent = '';
+      const pass = passInput.value || '';
+      const word = wordInput.value.trim();
+      if (!pass) { err.textContent = 'Escribí tu contraseña actual.'; passInput.focus(); return; }
+      if (word !== 'BORRAR') { err.textContent = 'Escribí exactamente BORRAR para confirmar.'; wordInput.focus(); return; }
+      const email = (state.currentUser && state.currentUser.email) || '';
+      if (!email) { err.textContent = 'No se pudo obtener tu correo.'; return; }
+      ok.disabled = true;
+      cancel.disabled = true;
+      // Respaldo automático antes de cualquier borrado (se dispara en el clic, sin esperar la red)
+      try { exportBackup(); } catch (eBackup) {
+        console.error(eBackup);
+        err.textContent = 'No se pudo generar el respaldo; no se borró nada.';
+        ok.disabled = false; cancel.disabled = false;
+        return;
+      }
+      try {
+        const verify = await sbEnsure().auth.signInWithPassword({ email: email, password: pass });
+        if (verify.error) {
+          err.textContent = 'La contraseña actual no es correcta.';
+          ok.disabled = false; cancel.disabled = false; passInput.focus();
+          return;
+        }
+        const n = await opts.run();
+        closeModal();
+        await loadDataFromServer();
+        renderApp();
+        const msg = $('maint-msg');
+        if (msg) { msg.textContent = (opts.doneMessage || 'Depuración completada') + ': ' + n + (n === 1 ? ' eliminado.' : ' eliminados.'); msg.className = 'form-msg ok'; }
+        toast((opts.doneMessage || 'Depuración completada') + ': ' + n + (n === 1 ? ' eliminado.' : ' eliminados.'), 'success');
+      } catch (e) {
+        console.error(e);
+        err.textContent = 'No se pudo completar: ' + ((e && e.message) ? e.message : 'Revisá tu conexión.');
+        ok.disabled = false; cancel.disabled = false;
+      }
+    });
+    openModal({ eyebrow: 'Mantenimiento', title: opts.title || 'Confirmar depuración', bodyNodes: [wrap], footerNodes: [cancel, ok] });
+    passInput.focus();
+  }
+
+  function handlePurgeTrash(){
+    if (!state.currentUser || state.currentUser.role !== 'admin') return;
+    const trash = state.data.records.filter((r) => r.deletedAt).length;
+    if (!trash) { toast('La papelera está vacía.', 'warn'); return; }
+    openPurgeConfirm({
+      title: '¿Vaciar la papelera?',
+      summary: (trash === 1
+        ? 'Se eliminará definitivamente 1 registro borrado'
+        : 'Se eliminarán definitivamente ' + trash + ' registros borrados') + ' de la papelera. No se pueden recuperar.',
+      confirmLabel: 'Vaciar papelera',
+      run: () => rpcCount('admin_purge_soft_deleted_records'),
+      doneMessage: 'Papelera vaciada'
+    });
+  }
+
+  function handlePurgeRecordsBefore(){
+    if (!state.currentUser || state.currentUser.role !== 'admin') return;
+    const input = $('maint-records-before');
+    const info = getCutoffInfo(input ? input.value : '', state.data.records);
+    if (!info.valid) { toast(info.reason === 'future' ? 'La fecha no puede ser posterior a hoy.' : 'Elegí una fecha válida.', 'warn'); if (input) input.focus(); return; }
+    if (!info.count) { toast('No hay registros anteriores a esa fecha.', 'warn'); return; }
+    const count = info.count;
+    openPurgeConfirm({
+      title: '¿Borrar registros anteriores?',
+      summary: (count === 1
+        ? 'Se eliminará 1 registro con fecha anterior al '
+        : 'Se eliminarán ' + count + ' registros con fecha anterior al ') + formatDate(info.iso) + '. Incluye registros activos y de la papelera.',
+      confirmLabel: 'Borrar registros',
+      run: () => rpcCount('admin_purge_records_before', { p_before: info.iso }),
+      doneMessage: 'Registros anteriores eliminados'
+    });
+  }
+
+  function handlePurgeClosuresBefore(){
+    if (!state.currentUser || state.currentUser.role !== 'admin') return;
+    const input = $('maint-closures-before');
+    const info = getCutoffInfo(input ? input.value : '', state.data.closures || []);
+    if (!info.valid) { toast(info.reason === 'future' ? 'La fecha no puede ser posterior a hoy.' : 'Elegí una fecha válida.', 'warn'); if (input) input.focus(); return; }
+    if (!info.count) { toast('No hay cierres anteriores a esa fecha.', 'warn'); return; }
+    const count = info.count;
+    openPurgeConfirm({
+      title: '¿Borrar cierres anteriores?',
+      summary: (count === 1
+        ? 'Se eliminará 1 cierre semanal con fecha anterior al '
+        : 'Se eliminarán ' + count + ' cierres semanales con fecha anterior al ') + formatDate(info.iso) + '.',
+      confirmLabel: 'Borrar cierres',
+      run: () => rpcCount('admin_purge_closures_before', { p_before: info.iso }),
+      doneMessage: 'Cierres anteriores eliminados'
+    });
+  }
+
+  function handlePurgeInactiveServices(){
+    if (!state.currentUser || state.currentUser.role !== 'admin') return;
+    const inactive = state.data.services.filter((sv) => !sv.active).length;
+    if (!inactive) { toast('No hay servicios inactivos.', 'warn'); return; }
+    openPurgeConfirm({
+      title: '¿Borrar servicios inactivos?',
+      summary: (inactive === 1
+        ? 'Se eliminará 1 servicio inactivo'
+        : 'Se eliminarán ' + inactive + ' servicios inactivos') + ' de la lista. Los registros anteriores conservan el nombre del servicio.',
+      confirmLabel: 'Borrar inactivos',
+      run: () => rpcCount('admin_purge_inactive_services'),
+      doneMessage: 'Servicios inactivos eliminados'
+    });
+  }
+
+  function openChangePasswordModal(){
+    const wrap = el('div',{className:'form-stack'});
+    wrap.appendChild(el('p',{className:'muted',text:'Cambiá tu propia contraseña. Ingresá la actual y la nueva (mínimo 8 caracteres).'}));
+    const makeField = (label, placeholder, autocomplete) => {
+      const f = el('label',{className:'field'});
+      f.appendChild(el('span',{className:'field-label',text:label}));
+      const input = el('input',{className:'input', attrs:{type:'password', autocomplete:autocomplete, placeholder:placeholder}});
+      f.appendChild(input);
+      return { field: f, input: input };
+    };
+    const cur = makeField('Contraseña actual','Tu contraseña actual','current-password');
+    const n1 = makeField('Nueva contraseña','Mínimo 8 caracteres','new-password');
+    const n2 = makeField('Repetir contraseña','Repetí la contraseña nueva','new-password');
+    const err = el('p',{className:'form-error', attrs:{role:'alert'}});
+    wrap.appendChild(cur.field); wrap.appendChild(n1.field); wrap.appendChild(n2.field); wrap.appendChild(err);
+    const cancel = el('button',{className:'btn btn-ghost', type:'button', text:'Cancelar'}); cancel.addEventListener('click', closeModal);
+    const save = el('button',{className:'btn btn-primary', type:'button', text:'Guardar contraseña'});
+    save.addEventListener('click', async ()=>{
+      err.textContent='';
+      const actual = cur.input.value || '', a = n1.input.value || '', b = n2.input.value || '';
+      if(!actual){ err.textContent='Escribí tu contraseña actual.'; cur.input.focus(); return; }
+      if(a.length<8){ err.textContent='La nueva contraseña debe tener al menos 8 caracteres.'; n1.input.focus(); return; }
+      if(a!==b){ err.textContent='Las contraseñas nuevas no coinciden.'; n2.input.focus(); return; }
+      if(a===actual){ err.textContent='La nueva contraseña debe ser distinta de la actual.'; n1.input.focus(); return; }
+      try{
+        save.disabled=true;
+        const { data: userData, error: userErr } = await sbEnsure().auth.getUser();
+        if(userErr) throw userErr;
+        const email = (userData && userData.user && userData.user.email) || (state.currentUser && state.currentUser.email) || '';
+        if(!email) throw new Error('No se pudo obtener tu correo.');
+        const verify = await sbEnsure().auth.signInWithPassword({ email: email, password: actual });
+        if(verify.error){
+          err.textContent='La contraseña actual no es correcta.';
+          save.disabled=false;
+          cur.input.focus();
+          return;
+        }
+        const { error } = await sbEnsure().auth.updateUser({ password: a });
+        if(error) throw error;
+        closeModal();
+        toast('Contraseña actualizada.', 'success');
+      }catch(e){
+        console.error(e);
+        err.textContent='No se pudo cambiar la contraseña: ' + ((e && e.message) ? e.message : 'Revisá tu conexión.');
+        save.disabled=false;
+      }
+    });
+    openModal({eyebrow:'Mi cuenta', title:'Cambiar contraseña', bodyNodes:[wrap], footerNodes:[cancel, save]});
+  }
+
+  function openEditBarberModal(b, opts){
+    const isSelf = !!(opts && opts.self);
+    const canChangeRole = !isSelf && !!(state.currentUser && state.currentUser.role === 'admin');
+    const wrap = el('div',{className:'form-stack'});
+    const nameField = el('label',{className:'field'});
+    nameField.appendChild(el('span',{className:'field-label',text:'Nombre / seudónimo'}));
+    const nameInput = el('input',{className:'input', attrs:{type:'text', maxlength:'40'}});
+    nameInput.value = b.name || '';
+    nameField.appendChild(nameInput);
+
+    const phoneField = el('label',{className:'field'});
+    phoneField.appendChild(el('span',{className:'field-label',text:'Teléfono (opcional)'}));
+    const phoneInput = el('input',{className:'input', attrs:{type:'text', maxlength:'30'}});
+    phoneInput.value = b.phone || '';
+    phoneField.appendChild(phoneInput);
+
+    const roleField = el('label',{className:'field'});
+    roleField.appendChild(el('span',{className:'field-label',text:'Rol'}));
+    const roleSel = el('select',{className:'input'});
+    [['barbero','Barbero'],['admin','Administrador']].forEach(([v,l])=>{ const o=el('option',{text:l}); o.value=v; if(b.role===v) o.selected=true; roleSel.appendChild(o); });
+    if(!canChangeRole) roleSel.disabled = true;
+    roleField.appendChild(roleSel);
+
+    const err = el('p',{className:'form-error', attrs:{role:'alert'}});
+    wrap.appendChild(nameField); wrap.appendChild(phoneField); wrap.appendChild(roleField); wrap.appendChild(err);
+
+    const cancel = el('button',{className:'btn btn-ghost', type:'button', text:'Cancelar'}); cancel.addEventListener('click', closeModal);
+    const save = el('button',{className:'btn btn-primary', type:'button', text:'Guardar cambios'});
+    save.addEventListener('click', async ()=>{
+      err.textContent = '';
+      const name = nameInput.value.trim();
+      const phone = phoneInput.value.trim();
+      const role = canChangeRole ? roleSel.value : b.role;
+      if(!name){ err.textContent='El nombre no puede quedar vacío.'; return; }
+      if(name.length > 40){ err.textContent='El nombre no puede superar los 40 caracteres.'; return; }
+      if(phone.length > 30){ err.textContent='El teléfono no puede superar los 30 caracteres.'; return; }
+      if(canChangeRole && role!=='barbero' && role!=='admin'){ err.textContent='Elegí un rol válido.'; return; }
+      if(canChangeRole && b.role==='admin' && role!=='admin'){
+        const otherAdmins = state.data.barbers.filter(x=>x.role==='admin' && x.active && x.id!==b.id);
+        if(otherAdmins.length===0){ err.textContent='Tiene que haber al menos un administrador activo.'; return; }
+      }
+      try{
+        save.disabled=true;
+        const payload = { name: name, phone: phone };
+        if(canChangeRole) payload.role = role;
+        const { error } = await sbEnsure().from('profiles').update(payload).eq('id', b.id);
+        if(error) throw error;
+        closeModal();
+        await loadDataFromServer();
+        renderApp();
+        toast('Perfil actualizado.', 'success');
+      }catch(e){ console.error(e); err.textContent='No se pudo guardar el perfil: ' + ((e && e.message) ? e.message : 'Revisá tu conexión.'); save.disabled=false; }
+    });
+    openModal({eyebrow:'Barberos', title:'Editar perfil', bodyNodes:[wrap], footerNodes:[cancel, save]});
   }
 
   function renderBusinessInfo() {
     const b = state.data.settings.business || BUSINESS;
-    $('biz-name').textContent = b.name;
-    $('biz-address').textContent = b.address;
-    $('biz-whatsapp').textContent = b.whatsapp;
+    $('biz-name').textContent = b.name || '';
+    $('biz-address').textContent = b.address || '';
+    $('biz-whatsapp').textContent = b.whatsapp || '';
     const map = $('biz-map');
-    map.href = b.mapUrl;
+    if (map) map.href = safeHttpUrl(b.mapUrl, '#');
   }
-  // --------------------------------------------------
-  // ACCIONES: CONFIG
-  // --------------------------------------------------
-    async function handleAddBarber(e) {
-    e.preventDefault();
-    // En versión online las cuentas (correo/contraseña) se crean en Supabase por seguridad.
-    const msg = $('barber-form-msg');
-    if (msg) {
-      msg.textContent = 'Para agregar un barbero nuevo: creá su usuario en Supabase (Authentication > Users). Después va a aparecer acá para editar su nombre y rol.';
-      msg.className = 'form-msg error';
-    }
-  }
-
-async function handleAddPlan(e) {
-    e.preventDefault();
-    const name = $('new-plan-name').value.trim();
-    const qtyRaw = $('new-plan-qty').value.trim();
-    const unitRaw = $('new-plan-unit').value.trim();
-    const qty = Number(qtyRaw);
-    const unit = Number(unitRaw);
-    const msg = $('plan-form-msg');
-    msg.textContent = '';
-    msg.className = 'form-msg';
-
-    if (!name) { msg.textContent = 'Escribí el nombre del plan.'; msg.classList.add('error'); return; }
-    if (!qtyRaw || Number.isNaN(qty) || qty <= 0) { msg.textContent = 'La cantidad debe ser mayor a 0.'; msg.classList.add('error'); return; }
-    if (!unitRaw || Number.isNaN(unit) || unit <= 0) { msg.textContent = 'Ingresá un precio por servicio mayor a 0.'; msg.classList.add('error'); return; }
-
-    try {
-      const { error } = await sbEnsure().from('plans').insert({ name, price: Math.round(unit), services_count: Math.round(qty), active: true });
-      if (error) throw error;
-      $('new-plan-name').value = '';
-      $('new-plan-qty').value = '';
-      $('new-plan-unit').value = '';
-      await loadDataFromServer();
-      renderApp();
-      toast('Plan agregado.', 'success');
-    } catch (err) { console.error(err); msg.textContent = 'No se pudo guardar el plan.'; msg.classList.add('error'); }
-
-  }
-
   // --------------------------------------------------
   // SESIÓN / EVENTOS / INIT
   // --------------------------------------------------
@@ -1999,13 +2037,15 @@ async function handleAddPlan(e) {
     if (loginForm) loginForm.addEventListener('submit', handleLoginSubmit);
 
     // Logout
-    $('btn-logout').addEventListener('click', async () => {
+    const btnLogout = $('btn-logout');
+    if (btnLogout) btnLogout.addEventListener('click', async () => {
       await logout();
       toast('Sesión cerrada.', 'success');
     });
 
     // Mi perfil (cualquier usuario logueado)
-    $('btn-my-profile').addEventListener('click', () => {
+    const btnMyProfile = $('btn-my-profile');
+    if (btnMyProfile) btnMyProfile.addEventListener('click', () => {
       if (!state.currentUser) return;
       const fresh = state.data.barbers.find((b) => b.id === state.currentUser.id);
       if (fresh) openEditBarberModal(fresh, { self: true });
@@ -2023,7 +2063,8 @@ async function handleAddPlan(e) {
     });
 
     // Barber period filter
-    $('barber-filter-period').addEventListener('change', (e) => {
+    const barberFilter = $('barber-filter-period');
+    if (barberFilter) barberFilter.addEventListener('change', (e) => {
       state.barberPeriod = e.target.value;
       renderBarberRecords();
     });
@@ -2037,15 +2078,38 @@ async function handleAddPlan(e) {
     });
 
     // Admin filters
-    $('adm-filter-barber').addEventListener('change', renderAdminRecords);
+    const admFilterBarber = $('adm-filter-barber');
+    if (admFilterBarber) admFilterBarber.addEventListener('change', renderAdminRecords);
 
     // Close week
-    $('btn-close-week').addEventListener('click', handleCloseWeek);
+    const btnCloseWeek = $('btn-close-week');
+    if (btnCloseWeek) btnCloseWeek.addEventListener('click', handleCloseWeek);
 
     // Config forms
-    $('form-add-barber').addEventListener('submit', handleAddBarber);
-    $('form-add-service').addEventListener('submit', handleAddService);
-    $('form-add-plan').addEventListener('submit', handleAddPlan);
+    const formAddService = $('form-add-service');
+    if (formAddService) formAddService.addEventListener('submit', handleAddService);
+
+    // Mantenimiento (admin)
+    const expRecords = $('maint-export-records');
+    if (expRecords) expRecords.addEventListener('click', exportRecordsCsv);
+    const expClosures = $('maint-export-closures');
+    if (expClosures) expClosures.addEventListener('click', exportClosuresCsv);
+    const expBackup = $('maint-export-backup');
+    if (expBackup) expBackup.addEventListener('click', () => { exportBackup(); toast('Respaldo completo descargado.', 'success'); });
+    const recBefore = $('maint-records-before');
+    if (recBefore) recBefore.addEventListener('input', renderMaintenanceSection);
+    if (recBefore) recBefore.addEventListener('change', renderMaintenanceSection);
+    const cloBefore = $('maint-closures-before');
+    if (cloBefore) cloBefore.addEventListener('input', renderMaintenanceSection);
+    if (cloBefore) cloBefore.addEventListener('change', renderMaintenanceSection);
+    const purgeTrash = $('maint-purge-trash');
+    if (purgeTrash) purgeTrash.addEventListener('click', handlePurgeTrash);
+    const purgeRecBefore = $('maint-purge-records-before');
+    if (purgeRecBefore) purgeRecBefore.addEventListener('click', handlePurgeRecordsBefore);
+    const purgeCloBefore = $('maint-purge-closures-before');
+    if (purgeCloBefore) purgeCloBefore.addEventListener('click', handlePurgeClosuresBefore);
+    const purgeInactive = $('maint-purge-inactive-services');
+    if (purgeInactive) purgeInactive.addEventListener('click', handlePurgeInactiveServices);
 
     // (versión en línea: sin QR y sin respaldo local)
 
@@ -2064,10 +2128,18 @@ async function handleAddPlan(e) {
     linkPct('new-svc-shop-pct', 'new-svc-barber-pct');
 
     // Modal close
-    $('modal-close').addEventListener('click', closeModal);
-    $('modal-overlay').addEventListener('click', (e) => {
-      if (e.target === $('modal-overlay')) closeModal();
+    document.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('#modal-close')) {
+        e.preventDefault();
+        closeModal();
+      }
     });
+    const modalOverlay = $('modal-overlay');
+    if (modalOverlay) {
+      modalOverlay.addEventListener('click', (e) => {
+        if (e.target === modalOverlay) closeModal();
+      });
+    }
     document.addEventListener('keydown', (e) => {
       const overlay = $('modal-overlay');
       if (overlay.classList.contains('hidden')) return;
@@ -2089,7 +2161,6 @@ async function handleAddPlan(e) {
   async function init() {
     bindEvents();
     try {
-      await refreshBootstrap();
       const hasSession = await restoreSession();
       if (hasSession && state.currentUser) {
         showApp();
