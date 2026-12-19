@@ -110,18 +110,17 @@
           </span>
           <span class="nav-text">Configuración</span>
         </button>
-        <button class="nav-btn admin-only" data-section="section-maintenance" id="nav-maintenance" type="button">
-          <span class="nav-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </span>
-          <span class="nav-text">Mantenimiento</span>
-        </button>
-
         <button class="nav-btn admin-only" data-section="section-reservas" id="nav-reservas" type="button">
           <span class="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18" stroke-linecap="round"/></svg>
           </span>
           <span class="nav-text">Reservas web</span>
+        </button>
+        <button class="nav-btn admin-only" data-section="section-maintenance" id="nav-maintenance" type="button">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="nav-text">Mantenimiento</span>
         </button>
 
         <div class="sidebar-spacer"></div>
@@ -667,12 +666,21 @@
               <div>
                 <p class="eyebrow">Servicios</p>
                 <h3>Mostrar en la página de reservas</h3>
-                <p class="muted small">Podés ocultar un servicio de la web sin desactivarlo en la gestión.</p>
+                <p class="muted small">Elegí un barbero para ver solo sus servicios y configurar cuáles se muestran en la web. Ocultar un servicio acá no lo desactiva en la gestión.</p>
               </div>
             </div>
+            <div id="res-services-tabs" class="res-barber-tabs" role="tablist" aria-label="Barberos con servicios"></div>
+            <div class="res-services-toolbar">
+              <span id="res-services-count" class="muted small" role="status" aria-live="polite"></span>
+              <span class="res-services-actions">
+                <button id="res-services-show-all" class="btn btn-ghost btn-small" type="button">Mostrar todos</button>
+                <button id="res-services-hide-all" class="btn btn-ghost btn-small" type="button">Ocultar todos</button>
+              </span>
+            </div>
+            <p id="res-services-notice" class="res-services-notice" hidden></p>
             <div class="table-wrap">
-              <table class="table">
-                <thead><tr><th>Servicio</th><th>Barbero</th><th>Mostrar en reservas</th></tr></thead>
+              <table class="table res-services-table">
+                <thead><tr><th>Servicio</th><th>Mostrar en reservas</th></tr></thead>
                 <tbody id="res-services-body"></tbody>
               </table>
             </div>

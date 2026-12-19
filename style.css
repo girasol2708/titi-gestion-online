@@ -615,6 +615,58 @@ select.input option { background: #1a1917; color: #f3eee8; }
 }
 .period-tab:hover { background: #211f1d; border-color: #55524d; }
 .period-tab.active { background: #2a2319; color: var(--gold-soft); border-color: #6a5332; }
+
+/* Reservas web: servicios por barbero */
+.res-barber-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.res-barber-photo-cell { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.res-barber-photo-cell > img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; border: 1px solid #5a4a36; flex: 0 0 44px; }
+.res-barber-photo-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.res-barber-photo-actions .btn-small { min-height: 36px; padding: 8px 12px; }
+.res-barber-tab {
+  display: inline-flex; align-items: center; gap: 9px;
+  padding: 8px 14px 8px 8px;
+  font-size: 0.88rem; font-weight: 700;
+  color: #cfc7bc;
+  background: #181716;
+  border: 1px solid #343230;
+  border-radius: 999px;
+  min-height: 46px;
+  transition: all var(--transition);
+}
+.res-barber-tab:hover { background: #211f1d; border-color: #55524d; }
+.res-barber-tab.active { background: #2a2319; color: var(--gold-soft); border-color: #6a5332; }
+.res-barber-avatar {
+  width: 32px; height: 32px; flex: 0 0 32px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; overflow: hidden;
+  background: linear-gradient(180deg, #3a3126 0%, #2a241d 100%);
+  border: 1px solid #5a4a36;
+  color: var(--gold-soft); font-size: 0.82rem; font-weight: 700;
+}
+.res-barber-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.res-barber-tab.active .res-barber-avatar { border-color: #8a6a3e; }
+.res-barber-count {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 24px; height: 22px; padding: 0 7px;
+  border-radius: 999px;
+  background: #23211f; border: 1px solid #3a3733;
+  color: var(--ink-muted); font-size: 0.76rem; font-weight: 700;
+}
+.res-barber-tab.active .res-barber-count { background: #3a2f1f; border-color: #6a5332; color: var(--gold-soft); }
+.res-barber-tab:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.res-services-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.res-services-actions { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.res-services-toolbar .btn-small { min-height: 36px; padding: 8px 12px; }
+.res-services-toolbar .btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+.res-services-notice { margin: 0 0 10px; padding: 10px 12px; border: 1px solid #5e4d28; border-radius: 10px; background: #2d2618; color: #f2d9a6; font-size: 0.88rem; }
+.res-services-notice[hidden] { display: none; }
+.res-services-table td:first-child { font-weight: 700; color: #efe8dc; }
+.res-check-label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+@media (max-width: 600px) {
+  .res-barber-tabs { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+  .res-barber-tab { flex: 0 0 auto; }
+  .res-services-toolbar { align-items: flex-start; }
+}
 .filters-wrap { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; }
 .filter-row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
 
@@ -873,6 +925,7 @@ body.modal-open { overflow: hidden; }
 .user-avatar.has-photo{padding:0;overflow:hidden;}
 .avatar-sm{width:38px;height:38px;border-radius:10px;background:linear-gradient(180deg,#3a3126 0%,#2a241d 100%);border:1px solid #5a4a36;color:var(--gold-soft);display:inline-flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;overflow:hidden;}
 .avatar-lg{width:72px;height:72px;border-radius:18px;background:linear-gradient(180deg,#3a3126 0%,#2a241d 100%);border:1px solid #5a4a36;color:var(--gold-soft);display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:1.3rem;flex-shrink:0;overflow:hidden;}
+.avatar-lg.has-photo{padding:0;overflow:hidden;}
 .profile-cell{display:flex;align-items:center;gap:12px;}
 .photo-edit-row{display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap;}
 .photo-edit-controls{display:flex;flex-direction:column;gap:8px;min-width:220px;flex:1;}

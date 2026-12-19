@@ -623,11 +623,30 @@
   }
 
   function renderUserAvatar(avatarEl, profile) {
-    if (!profile) { avatarEl.textContent = ''; return; }
-    const initials = (profile.name || "").match(/\b(\w)/g) || [];
-    const text = (initials.length ? initials.slice(0, 2).join('') : '—').toUpperCase();
-    avatarEl.textContent = text;
-    avatarEl.className = 'avatar-sm';
+    if (!avatarEl) return;
+    const isUserAvatar = avatarEl.id === 'user-avatar' || avatarEl.classList.contains('user-avatar');
+    const baseClass = isUserAvatar ? 'user-avatar' : 'avatar-sm';
+    const showInitials = () => {
+      avatarEl.innerHTML = '';
+      avatarEl.className = baseClass;
+      if (!profile) { avatarEl.textContent = ''; return; }
+      const initials = (profile.name || '').match(/\b(\w)/g) || [];
+      avatarEl.textContent = (initials.length ? initials.slice(0, 2).join('') : '—').toUpperCase();
+    };
+    if (profile && profile.photo) {
+      avatarEl.innerHTML = '';
+      avatarEl.className = baseClass + ' has-photo';
+      avatarEl.textContent = '';
+      const img = document.createElement('img');
+      img.className = 'avatar-img';
+      img.alt = '';
+      img.loading = 'lazy';
+      img.src = profile.photo;
+      img.onerror = () => { if (img.parentNode === avatarEl) showInitials(); };
+      avatarEl.appendChild(img);
+      return;
+    }
+    showInitials();
   }
 
   function renderApp() {
@@ -2129,6 +2148,7 @@
   function openEditBarberModal(b, opts){
     const isSelf = !!(opts && opts.self);
     const canChangeRole = !isSelf && !!(state.currentUser && state.currentUser.role === 'admin');
+    const canEditPhoto = !!(state.currentUser && state.currentUser.role === 'admin');
     const wrap = el('div',{className:'form-stack'});
     const nameField = el('label',{className:'field'});
     nameField.appendChild(el('span',{className:'field-label',text:'Nombre / seudónimo'}));
@@ -2149,8 +2169,121 @@
     if(!canChangeRole) roleSel.disabled = true;
     roleField.appendChild(roleSel);
 
+    // Foto de perfil: el administrador puede subir, cambiar o quitar la foto.
+    const initialPhoto = b.photo || '';
+    const photoField = el('div',{className:'field'});
+    photoField.appendChild(el('span',{className:'field-label',text:'Foto de perfil (opcional)'}));
+    const photoRow = el('div',{className:'photo-edit-row'});
+    const photoPreview = el('span',{className:'avatar-lg'});
+    const photoControls = el('div',{className:'photo-edit-controls'});
+    let pendingFile = null;
+    let pendingObjectUrl = null;
+    let removePhoto = false;
+
+    const photoInitials = () => {
+      const initials = (b.name || '').match(/\b(\w)/g) || [];
+      return (initials.length ? initials.slice(0,2).join('') : '—').toUpperCase();
+    };
+    const renderPhotoPreview = () => {
+      photoPreview.innerHTML = '';
+      photoPreview.className = 'avatar-lg';
+      let src = '';
+      if (pendingFile) src = pendingObjectUrl || '';
+      else if (!removePhoto) src = initialPhoto;
+      if (src) {
+        photoPreview.className = 'avatar-lg has-photo';
+        const img = document.createElement('img');
+        img.className = 'avatar-img';
+        img.alt = '';
+        img.src = src;
+        img.onerror = () => { photoPreview.innerHTML = ''; photoPreview.className = 'avatar-lg'; photoPreview.textContent = photoInitials(); };
+        photoPreview.appendChild(img);
+      } else {
+        photoPreview.textContent = photoInitials();
+      }
+    };
+    renderPhotoPreview();
+    photoRow.appendChild(photoPreview);
+
+    if (canEditPhoto) {
+      const fileInput = el('input',{type:'file', accept:'image/*', className:'input input-file'});
+      fileInput.style.display = 'none';
+      const changeBtn = el('button',{className:'btn btn-ghost btn-small', type:'button', text: initialPhoto ? 'Cambiar foto' : 'Subir foto'});
+      const removeBtn = el('button',{className:'btn btn-danger btn-small', type:'button', text:'Quitar foto'});
+      const undoBtn = el('button',{className:'btn btn-ghost btn-small', type:'button', text:'Deshacer'});
+      const photoHint = el('p',{className:'muted small', text:''});
+      const btnRow = el('div',{className:'maint-inline'});
+      btnRow.appendChild(changeBtn);
+      btnRow.appendChild(removeBtn);
+      btnRow.appendChild(undoBtn);
+      const refreshControls = () => {
+        const hasPhoto = !!(pendingFile || (initialPhoto && !removePhoto));
+        removeBtn.hidden = !hasPhoto;
+        undoBtn.hidden = !removePhoto;
+        if (pendingFile) photoHint.textContent = 'Nueva foto lista. Se guardará al tocar "Guardar cambios".';
+        else if (removePhoto) photoHint.textContent = 'La foto se quitará al tocar "Guardar cambios".';
+        else if (initialPhoto) photoHint.textContent = 'Podés cambiar o quitar la foto cuando quieras.';
+        else photoHint.textContent = 'Sin foto. Podés subir una imagen (JPG, PNG o WebP).';
+      };
+      refreshControls();
+      changeBtn.addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', () => {
+        const f = fileInput.files && fileInput.files[0];
+        if (!f) return;
+        if (f.type && !f.type.startsWith('image/')) {
+          photoHint.textContent = 'Elegí un archivo de imagen.';
+          fileInput.value = '';
+          return;
+        }
+        if (pendingObjectUrl) URL.revokeObjectURL(pendingObjectUrl);
+        pendingFile = f;
+        pendingObjectUrl = URL.createObjectURL(f);
+        removePhoto = false;
+        renderPhotoPreview();
+        refreshControls();
+      });
+      removeBtn.addEventListener('click', () => {
+        if (pendingObjectUrl) { URL.revokeObjectURL(pendingObjectUrl); pendingObjectUrl = null; }
+        pendingFile = null;
+        fileInput.value = '';
+        removePhoto = true;
+        renderPhotoPreview();
+        refreshControls();
+      });
+      undoBtn.addEventListener('click', () => {
+        if (pendingObjectUrl) { URL.revokeObjectURL(pendingObjectUrl); pendingObjectUrl = null; }
+        pendingFile = null;
+        fileInput.value = '';
+        removePhoto = false;
+        renderPhotoPreview();
+        refreshControls();
+      });
+      photoControls.appendChild(fileInput);
+      photoControls.appendChild(btnRow);
+      photoControls.appendChild(photoHint);
+      photoRow.appendChild(photoControls);
+    } else {
+      photoControls.appendChild(el('p',{className:'muted small', text:'Solo un administrador puede cambiar o quitar tu foto.'}));
+      photoRow.appendChild(photoControls);
+    }
+    photoField.appendChild(photoRow);
+
+    // Funciones para guardar/borrar la foto en el modal (se declaran acá para usar pendingFile).
+    const uploadPendingBarberPhoto = async (barber) => {
+      const file = pendingFile;
+      if (!file) return { url: initialPhoto, path: null };
+      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g,'') || 'jpg';
+      const path = 'barberos/' + barber.id + '-' + Date.now() + '.' + ext;
+      const up = await sbEnsure().storage.from('booking-gallery').upload(path, file, { upsert: true, contentType: file.type || 'image/jpeg' });
+      if (up.error) throw up.error;
+      const pub = sbEnsure().storage.from('booking-gallery').getPublicUrl(path);
+      const url = pub && pub.data && pub.data.publicUrl ? pub.data.publicUrl : '';
+      if (!url) throw new Error('No se pudo obtener la URL pública de la foto.');
+      return { url, path };
+    };
+
     const err = el('p',{className:'form-error', attrs:{role:'alert'}});
-    wrap.appendChild(nameField); wrap.appendChild(phoneField); wrap.appendChild(roleField); wrap.appendChild(err);
+    wrap.appendChild(nameField); wrap.appendChild(phoneField); wrap.appendChild(roleField); wrap.appendChild(photoField); wrap.appendChild(err);
 
     const cancel = el('button',{className:'btn btn-ghost', type:'button', text:'Cancelar'}); cancel.addEventListener('click', closeModal);
     const save = el('button',{className:'btn btn-primary', type:'button', text:'Guardar cambios'});
@@ -2167,17 +2300,36 @@
         const otherAdmins = state.data.barbers.filter(x=>x.role==='admin' && x.active && x.id!==b.id);
         if(otherAdmins.length===0){ err.textContent='Tiene que haber al menos un administrador activo.'; return; }
       }
+      let uploadedPath = null;
       try{
         save.disabled=true;
         const payload = { name: name, phone: phone };
         if(canChangeRole) payload.role = role;
+        if(canEditPhoto){
+          if(pendingFile){
+            const resPhoto = await uploadPendingBarberPhoto(b);
+            uploadedPath = resPhoto.path;
+            payload.photo = resPhoto.url;
+          } else if(removePhoto){
+            payload.photo = '';
+          }
+        }
         const { error } = await sbEnsure().from('profiles').update(payload).eq('id', b.id);
         if(error) throw error;
+        if(canEditPhoto && payload.photo !== undefined && payload.photo !== initialPhoto){
+          if(initialPhoto) await deleteBarberPhotoFile(initialPhoto);
+        }
+        if(pendingObjectUrl){ URL.revokeObjectURL(pendingObjectUrl); pendingObjectUrl = null; }
         closeModal();
         await loadDataFromServer();
         renderApp();
         toast('Perfil actualizado.', 'success');
-      }catch(e){ console.error(e); err.textContent='No se pudo guardar el perfil: ' + ((e && e.message) ? e.message : 'Revisá tu conexión.'); save.disabled=false; }
+      }catch(e){
+        console.error(e);
+        if(uploadedPath){ try { await sbEnsure().storage.from('booking-gallery').remove([uploadedPath]); } catch(_) {} }
+        err.textContent='No se pudo guardar el perfil: ' + ((e && e.message) ? e.message : 'Revisá tu conexión.');
+        save.disabled=false;
+      }
     });
     openModal({eyebrow:'Barberos', title:'Editar perfil', bodyNodes:[wrap], footerNodes:[cancel, save]});
   }
@@ -2301,6 +2453,10 @@
     if (resUpGal) resUpGal.addEventListener('click', uploadReservaGallery);
     const resBookingsRetry = $('res-bookings-retry');
     if (resBookingsRetry) resBookingsRetry.addEventListener('click', retryReservasLoad);
+    const resServicesShowAll = $('res-services-show-all');
+    if (resServicesShowAll) resServicesShowAll.addEventListener('click', () => setReservasServicesVisibility(true));
+    const resServicesHideAll = $('res-services-hide-all');
+    if (resServicesHideAll) resServicesHideAll.addEventListener('click', () => setReservasServicesVisibility(false));
 
     // (versión en línea: sin QR y sin respaldo local)
 
@@ -2357,6 +2513,20 @@
   let reservasLoading = false;
   let reservasLoadFailed = false;
   let reservasData = { settings: null, holidays: [], gallery: [], bookings: [] };
+  let reservasServicesBarberId = null;
+
+  // Perfiles que tienen al menos un servicio cargado (pueden ser admin o barbero: p. ej. Titi).
+  function reservasBarbersWithServices() {
+    const serviceBarberIds = new Set((state.data.services || []).map((s) => s && s.barberId).filter(Boolean));
+    return (state.data.barbers || [])
+      .filter((b) => b && serviceBarberIds.has(b.id))
+      .slice()
+      .sort((a, b) => {
+        const aTiti = /titi/i.test(a.name || '') ? 0 : 1;
+        const bTiti = /titi/i.test(b.name || '') ? 0 : 1;
+        return aTiti - bTiti || (a.name || '').localeCompare(b.name || '');
+      });
+  }
 
   async function ensureReservasLoaded(force) {
     if (reservasLoading) return false;
@@ -2470,8 +2640,7 @@
     if (!tbody) return;
     tbody.innerHTML = '';
     // Se muestran los perfiles que tienen algún servicio cargado (pueden ser admin o barbero: p. ej. Titi).
-    const serviceBarberIds = new Set((state.data.services || []).map((s) => s && s.barberId).filter(Boolean));
-    const barbers = (state.data.barbers || []).filter((b) => b && serviceBarberIds.has(b.id)).slice().sort((a,b)=> (a.name||'').localeCompare(b.name||''));
+    const barbers = reservasBarbersWithServices();
     if (!barbers.length) {
       const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan=3; td.className='muted'; td.textContent='No hay barberos.'; tr.appendChild(td); tbody.appendChild(tr); return;
     }
@@ -2480,15 +2649,23 @@
       const tdName = document.createElement('td'); tdName.textContent = b.name || '(Sin nombre)'; tr.appendChild(tdName);
 
       const tdPhoto = document.createElement('td');
-      const wrap = document.createElement('div'); wrap.style.display='flex'; wrap.style.alignItems='center'; wrap.style.gap='8px';
+      const wrap = document.createElement('div'); wrap.className = 'res-barber-photo-cell';
       if (b.photo) {
-        const img = document.createElement('img'); img.src = b.photo; img.alt = b.name || 'Barbero'; img.style.width='40px'; img.style.height='40px'; img.style.borderRadius='50%'; img.style.objectFit='cover'; wrap.appendChild(img);
+        const img = document.createElement('img'); img.src = b.photo; img.alt = b.name || 'Barbero'; img.loading = 'lazy'; wrap.appendChild(img);
       } else {
-        const none = document.createElement('span'); none.className='muted small'; none.textContent='Sin foto'; wrap.appendChild(none);
+        const none = document.createElement('span'); none.className = 'muted small'; none.textContent = 'Sin foto'; wrap.appendChild(none);
       }
+      const actionsWrap = document.createElement('div'); actionsWrap.className = 'res-barber-photo-actions';
       const file = document.createElement('input'); file.type='file'; file.accept='image/*'; file.style.maxWidth='180px';
       file.addEventListener('change', () => uploadBarberPhoto(b, file));
-      wrap.appendChild(file);
+      actionsWrap.appendChild(file);
+      if (b.photo) {
+        const delPhoto = document.createElement('button');
+        delPhoto.type = 'button'; delPhoto.className = 'btn btn-danger btn-small'; delPhoto.textContent = 'Quitar foto';
+        delPhoto.addEventListener('click', () => removeBarberPhoto(b, delPhoto));
+        actionsWrap.appendChild(delPhoto);
+      }
+      wrap.appendChild(actionsWrap);
       tdPhoto.appendChild(wrap); tr.appendChild(tdPhoto);
 
       const tdShow = document.createElement('td');
@@ -2500,6 +2677,7 @@
           const { error } = await sbEnsure().from('profiles').update({ show_in_booking: chk.checked }).eq('id', b.id);
           if (error) throw error;
           b.show_in_booking = chk.checked;
+          renderReservasServices();
         } catch(e) { console.error(e); alert('No se pudo guardar: ' + (e.message||e)); chk.checked = !chk.checked; }
         finally { chk.disabled = false; }
       });
@@ -2510,9 +2688,24 @@
     });
   }
 
+  function barberPhotoStoragePath(url) {
+    const m = String(url || '').match(/\/storage\/v1\/object\/public\/booking-gallery\/(.+)$/);
+    if (!m) return null;
+    let p = m[1].split('?')[0];
+    try { p = decodeURIComponent(p); } catch (e) {}
+    return p.startsWith('barberos/') ? p : null;
+  }
+
+  async function deleteBarberPhotoFile(url) {
+    const p = barberPhotoStoragePath(url);
+    if (!p) return;
+    try { await sbEnsure().storage.from('booking-gallery').remove([p]); } catch (e) { /* si falla, no bloquea */ }
+  }
+
   async function uploadBarberPhoto(barber, fileInput) {
     const file = fileInput.files && fileInput.files[0];
     if (!file) return;
+    if (file.type && !file.type.startsWith('image/')) { fileInput.value = ''; alert('Elegí un archivo de imagen.'); return; }
     fileInput.disabled = true;
     try {
       const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g,'') || 'jpg';
@@ -2524,8 +2717,15 @@
       if (!url) throw new Error('No se pudo obtener la URL pública.');
       const { error } = await sbEnsure().from('profiles').update({ photo: url }).eq('id', barber.id);
       if (error) throw error;
+      const oldUrl = barber.photo || '';
       barber.photo = url;
+      if (oldUrl && oldUrl !== url) await deleteBarberPhotoFile(oldUrl);
+      if (state.currentUser && state.currentUser.id === barber.id) {
+        state.currentUser.photo = url;
+        renderUserAvatar($('user-avatar'), state.currentUser);
+      }
       renderReservasBarbers();
+      renderReservasServices();
     } catch (e) {
       console.error(e);
       alert('No se pudo subir la foto: ' + (e.message || e));
@@ -2535,20 +2735,127 @@
     }
   }
 
+  async function removeBarberPhoto(barber, btn) {
+    if (!confirm('¿Quitar la foto de ' + (barber.name || 'este barbero') + '? Se dejará de ver en la web de reservas.')) return;
+    const oldUrl = barber.photo || '';
+    if (btn) btn.disabled = true;
+    try {
+      const { error } = await sbEnsure().from('profiles').update({ photo: '' }).eq('id', barber.id);
+      if (error) throw error;
+      barber.photo = '';
+      if (oldUrl) await deleteBarberPhotoFile(oldUrl);
+      if (state.currentUser && state.currentUser.id === barber.id) {
+        state.currentUser.photo = '';
+        renderUserAvatar($('user-avatar'), state.currentUser);
+      }
+      renderReservasBarbers();
+      renderReservasServices();
+    } catch (e) {
+      console.error(e);
+      alert('No se pudo quitar la foto: ' + (e.message || e));
+      if (btn) btn.disabled = false;
+    }
+  }
+
   function renderReservasServices() {
     const tbody = $('res-services-body');
     if (!tbody) return;
     tbody.innerHTML = '';
-    const validBarberIds = new Set((state.data.barbers || []).map((b) => b && b.id).filter(Boolean));
-    const services = (state.data.services || []).filter((s) => s && validBarberIds.has(s.barberId)).slice().sort((a,b)=> (a.name||'').localeCompare(b.name||''));
-    const barberName = (id) => { const b = (state.data.barbers||[]).find(x=>x.id===id); return b ? b.name : '-'; };
-    if (!services.length) { const tr=document.createElement('tr'); const td=document.createElement('td'); td.colSpan=3; td.className='muted'; td.textContent='No hay servicios.'; tr.appendChild(td); tbody.appendChild(tr); return; }
+    const tabsEl = $('res-services-tabs');
+    const countEl = $('res-services-count');
+    const noticeEl = $('res-services-notice');
+    const btnShowAll = $('res-services-show-all');
+    const btnHideAll = $('res-services-hide-all');
+    const barbers = reservasBarbersWithServices();
+    const validBarberIds = new Set(barbers.map((b) => b.id));
+    const allServices = (state.data.services || []).filter((s) => s && validBarberIds.has(s.barberId));
+
+    if (!allServices.length) {
+      if (tabsEl) tabsEl.innerHTML = '';
+      if (countEl) countEl.textContent = '';
+      if (noticeEl) { noticeEl.hidden = true; noticeEl.textContent = ''; }
+      if (btnShowAll) btnShowAll.disabled = true;
+      if (btnHideAll) btnHideAll.disabled = true;
+      const tr = document.createElement('tr');
+      const td = document.createElement('td'); td.colSpan = 2; td.className = 'muted'; td.textContent = 'No hay servicios.'; tr.appendChild(td); tbody.appendChild(tr);
+      return;
+    }
+
+    if (!reservasServicesBarberId || !validBarberIds.has(reservasServicesBarberId)) {
+      reservasServicesBarberId = barbers[0].id;
+    }
+    const activeBarber = barbers.find((b) => b.id === reservasServicesBarberId) || barbers[0];
+
+    // Pestañas por barbero, con la cantidad de servicios visibles en cada uno.
+    if (tabsEl) {
+      tabsEl.innerHTML = '';
+      barbers.forEach((b) => {
+        const list = allServices.filter((s) => s.barberId === b.id);
+        const visible = list.filter((s) => s.show_in_booking !== false).length;
+        const tab = document.createElement('button');
+        tab.type = 'button';
+        tab.className = 'res-barber-tab' + (b.id === activeBarber.id ? ' active' : '');
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-selected', b.id === activeBarber.id ? 'true' : 'false');
+        tab.setAttribute('aria-label', (b.name || 'Barbero') + ': ' + visible + ' de ' + list.length + ' servicios visibles en reservas');
+        tab.title = 'Ver los servicios de ' + (b.name || 'este barbero');
+        const avatar = document.createElement('span');
+        avatar.className = 'res-barber-avatar';
+        if (b.photo) {
+          const img = document.createElement('img');
+          img.src = b.photo;
+          img.alt = '';
+          img.loading = 'lazy';
+          avatar.appendChild(img);
+        } else {
+          avatar.textContent = (b.name || '?').trim().charAt(0).toUpperCase();
+        }
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'res-barber-name';
+        nameSpan.textContent = b.name || 'Barbero';
+        const countSpan = document.createElement('span');
+        countSpan.className = 'res-barber-count';
+        countSpan.textContent = String(visible);
+        tab.appendChild(avatar);
+        tab.appendChild(nameSpan);
+        tab.appendChild(countSpan);
+        tab.addEventListener('click', () => {
+          if (reservasServicesBarberId === b.id) return;
+          reservasServicesBarberId = b.id;
+          renderReservasServices();
+        });
+        tabsEl.appendChild(tab);
+      });
+    }
+
+    const services = allServices
+      .filter((s) => s.barberId === activeBarber.id)
+      .slice()
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    const visibleCount = services.filter((s) => s.show_in_booking !== false).length;
+
+    if (countEl) {
+      countEl.textContent = (activeBarber.name || 'Barbero') + ' · ' + visibleCount + ' de ' + services.length + (services.length === 1 ? ' servicio visible' : ' servicios visibles');
+    }
+    if (noticeEl) {
+      const hidden = activeBarber.show_in_booking === false;
+      noticeEl.hidden = !hidden;
+      noticeEl.textContent = hidden ? 'Este barbero no aparece en la web; sus servicios tampoco se verán.' : '';
+    }
+    if (btnShowAll) btnShowAll.disabled = services.length === 0 || visibleCount === services.length;
+    if (btnHideAll) btnHideAll.disabled = services.length === 0 || visibleCount === 0;
+
+    if (!services.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td'); td.colSpan = 2; td.className = 'muted'; td.textContent = 'Este barbero no tiene servicios.'; tr.appendChild(td); tbody.appendChild(tr);
+      return;
+    }
+
     services.forEach(svc => {
       const tr = document.createElement('tr');
       const tdN = document.createElement('td'); tdN.textContent = svc.name || ''; tr.appendChild(tdN);
-      const tdB = document.createElement('td'); tdB.textContent = barberName(svc.barberId); tr.appendChild(tdB);
       const tdShow = document.createElement('td');
-      const label = document.createElement('label'); label.style.display='inline-flex'; label.style.alignItems='center'; label.style.gap='8px';
+      const label = document.createElement('label'); label.className = 'res-check-label';
       const chk = document.createElement('input'); chk.type='checkbox'; chk.checked = (svc.show_in_booking !== false);
       chk.addEventListener('change', async () => {
         chk.disabled = true;
@@ -2556,13 +2863,36 @@
           const { error } = await sbEnsure().from('services').update({ show_in_booking: chk.checked }).eq('id', svc.id);
           if (error) throw error;
           svc.show_in_booking = chk.checked;
-        } catch(e) { console.error(e); alert('No se pudo guardar: ' + (e.message||e)); chk.checked = !chk.checked; }
-        finally { chk.disabled = false; }
+          renderReservasServices();
+        } catch(e) { console.error(e); alert('No se pudo guardar: ' + (e.message||e)); chk.checked = !chk.checked; chk.disabled = false; }
       });
       label.appendChild(chk); label.appendChild(document.createTextNode('Mostrar en reservas'));
       tdShow.appendChild(label); tr.appendChild(tdShow);
       tbody.appendChild(tr);
     });
+  }
+
+  async function setReservasServicesVisibility(visible) {
+    const barbers = reservasBarbersWithServices();
+    const active = barbers.find((b) => b.id === reservasServicesBarberId);
+    if (!active) return;
+    const services = (state.data.services || []).filter((s) => s && s.barberId === active.id);
+    const pending = services.filter((s) => (s.show_in_booking !== false) !== visible);
+    if (!pending.length) return;
+    const btnShowAll = $('res-services-show-all');
+    const btnHideAll = $('res-services-hide-all');
+    if (btnShowAll) btnShowAll.disabled = true;
+    if (btnHideAll) btnHideAll.disabled = true;
+    try {
+      const ids = pending.map((s) => s.id);
+      const { error } = await sbEnsure().from('services').update({ show_in_booking: visible }).in('id', ids);
+      if (error) throw error;
+      pending.forEach((s) => { s.show_in_booking = visible; });
+    } catch (e) {
+      console.error(e);
+      alert('No se pudo guardar: ' + (e.message || e));
+    }
+    renderReservasServices();
   }
 
   function renderReservasHolidays() {
