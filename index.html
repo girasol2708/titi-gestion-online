@@ -493,7 +493,7 @@
             <div>
               <p class="eyebrow">Mantenimiento</p>
               <h2>Exportar y depurar datos</h2>
-              <p class="muted">Descargá tus datos o limpiá registros viejos. Antes de cada depuración se descarga un respaldo automáticamente y se pide tu contraseña.</p>
+              <p class="muted">Descargá tus datos o limpiá registros y reservas web viejos. Antes de cada depuración se descarga un respaldo automáticamente y se pide tu contraseña.</p>
             </div>
           </div>
 
@@ -508,9 +508,10 @@
               <div class="maint-actions">
                 <button id="maint-export-records" class="btn btn-primary" type="button">Registros (CSV)</button>
                 <button id="maint-export-closures" class="btn btn-ghost" type="button">Cierres semanales (CSV)</button>
+                <button id="maint-export-bookings" class="btn btn-ghost" type="button">Reservas web (CSV)</button>
                 <button id="maint-export-backup" class="btn btn-ghost" type="button">Respaldo completo (JSON)</button>
               </div>
-              <p class="muted small">Guardá el respaldo en un lugar seguro: puede tener nombres de clientes. No lo compartas por WhatsApp.</p>
+              <p class="muted small">Guardá los archivos en un lugar seguro: el CSV de reservas y el respaldo pueden tener nombres y teléfonos de clientes. No los compartas por WhatsApp.</p>
             </div>
 
             <!-- Depurar -->
@@ -567,6 +568,27 @@
 
               <p id="maint-msg" class="form-msg" role="status" aria-live="polite"></p>
               <p class="muted small">Los usuarios y perfiles se administran en Supabase y no se borran desde acá. Para dar de baja a alguien, usá "Desactivar" en Configuración.</p>
+            </div>
+
+            <!-- Depurar reservas web -->
+            <div class="card">
+              <div class="card-header">
+                <p class="eyebrow">Reservas web</p>
+                <h3>Limpiar reservas antiguas</h3>
+                <p class="muted small">La página de reservas guarda el nombre, teléfono y nota de cada cliente. Borrá las reservas viejas para liberar espacio. Antes de borrar se descarga un respaldo y se pide tu contraseña.</p>
+              </div>
+              <div class="maint-row">
+                <div class="maint-field">
+                  <p class="td-strong">Reservas anteriores a una fecha</p>
+                  <p class="muted small" id="maint-bookings-before-info">Elegí una fecha para ver cuántas reservas se borrarían (se borran las anteriores a ese día, sin incluirlo).</p>
+                </div>
+                <div class="maint-inline">
+                  <input id="maint-bookings-before" class="input input-compact" type="date" aria-label="Fecha de corte para reservas web">
+                  <button id="maint-purge-bookings-before" class="btn btn-danger btn-small" type="button" disabled>Borrar anteriores</button>
+                </div>
+              </div>
+              <p class="muted small">No se tocan las reservas del día elegido ni las futuras. No se permiten fechas posteriores a hoy.</p>
+              <p class="muted small">Si no ves esta opción, ejecutá en Supabase la migración <code>supabase-migration-mantenimiento-reservas.sql</code>.</p>
             </div>
           </div>
         </section>

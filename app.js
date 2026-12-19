@@ -1711,6 +1711,47 @@
     toast('Cierres exportados: ' + closures.length + '.', 'success');
   }
 
+  async function exportBookingsCsv(){
+    const res = await fetchAllRows(() => sbEnsure()
+      .from('bookings')
+      .select('id,booking_date,start_time,duration_min,service_name,barber_id,client_name,client_phone,note,deposit_confirmed,status,source,created_at')
+      .order('booking_date', { ascending: false })
+      .order('start_time', { ascending: false }));
+    if (res.error) {
+      console.error(res.error);
+      toast('No se pudieron exportar las reservas web.', 'error');
+      return;
+    }
+    const bookings = res.data || [];
+    const barberName = (id) => {
+      const b = (state.data.barbers || []).find((x) => x.id === id);
+      return b ? (b.name || '') : '';
+    };
+    const statusLabel = { confirmada: 'Confirmada', cancelada: 'Cancelada', completada: 'Completada', no_asistio: 'No asistió' };
+    const rows = [[
+      'Fecha', 'Hora', 'Duración (min)', 'Barbero', 'Servicio', 'Cliente', 'Teléfono',
+      'Nota', 'Seña confirmada', 'Estado', 'Origen', 'Creado'
+    ]];
+    bookings.forEach((bk) => {
+      rows.push([
+        bk.booking_date || '',
+        String(bk.start_time || '').slice(0, 5),
+        Number(bk.duration_min) || 0,
+        barberName(bk.barber_id),
+        bk.service_name || '',
+        bk.client_name || '',
+        bk.client_phone || '',
+        bk.note || '',
+        bk.deposit_confirmed ? 'Sí' : 'No',
+        statusLabel[bk.status] || bk.status || '',
+        bk.source || '',
+        formatDateTime(bk.created_at || bk.booking_date)
+      ]);
+    });
+    downloadTextFile('titi-reservas-web-' + fileStamp() + '.csv', csvText(rows), 'text/csv;charset=utf-8');
+    toast('Reservas web exportadas: ' + bookings.length + '.', 'success');
+  }
+
   function buildBackup(){
     const u = state.currentUser || {};
     return {
@@ -1725,7 +1766,15 @@
         id: b.id, name: b.name, role: b.role, active: b.active, phone: b.phone, email: b.email
       })),
       records: state.data.records || [],
-      closures: state.data.closures || []
+      closures: state.data.closures || [],
+      // Datos de la página de reservas (se cargan antes de descargar el respaldo)
+      booking_settings: reservasData.settings || null,
+      booking_holidays: reservasData.holidays || [],
+      booking_gallery: (reservasData.gallery || []).map((g) => ({
+        id: g.id, image_url: g.image_url, caption: g.caption,
+        sort_order: g.sort_order, active: g.active, storage_path: g.storage_path || null
+      })),
+      bookings: reservasData.bookings || []
     };
   }
   function exportBackup(){
@@ -1743,6 +1792,65 @@
     const cutoff = new Date(iso);
     const count = (items || []).filter((it) => toDate(it.date) < cutoff).length;
     return { valid: true, reason: '', count: count, iso: iso };
+  }
+
+  // Reservas web: la fecha de corte es un día (date), no un instante, para que
+  // "anteriores al 20/12" no incluya las reservas del propio 20/12.
+  let bookingsCutoffCache = { date: '', count: 0, loading: false, seq: 0 };
+
+  function getBookingCutoffInfo(dateValue){
+    const value = String(dateValue || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return { valid: false, reason: 'empty', count: 0, iso: '' };
+    if (value > todayYMD()) return { valid: false, reason: 'future', count: 0, iso: '' };
+    return { valid: true, reason: '', count: 0, iso: value };
+  }
+
+  function applyBookingsCutoff(date, count){
+    const info = $('maint-bookings-before-info');
+    const btn = $('maint-purge-bookings-before');
+    if (info) {
+      if (count === 0) info.textContent = 'No hay reservas web anteriores al ' + formatDate(date) + '.';
+      else info.textContent = (count === 1
+        ? 'Se borraría 1 reserva web anterior al '
+        : 'Se borrarían ' + count + ' reservas web anteriores al ') + formatDate(date) + '.';
+    }
+    if (btn) btn.disabled = count === 0;
+  }
+
+  async function refreshBookingsCutoff(force){
+    const input = $('maint-bookings-before');
+    const info = $('maint-bookings-before-info');
+    const btn = $('maint-purge-bookings-before');
+    if (!input || !info || !btn) return;
+    input.max = todayYMD();
+    const meta = getBookingCutoffInfo(input.value);
+    if (!meta.valid) {
+      info.textContent = meta.reason === 'future'
+        ? 'La fecha no puede ser posterior a hoy.'
+        : 'Elegí una fecha para ver cuántas reservas se borrarían (se borran las anteriores a ese día, sin incluirlo).';
+      btn.disabled = true;
+      return;
+    }
+    if (!force && bookingsCutoffCache.date === meta.iso && !bookingsCutoffCache.loading) {
+      applyBookingsCutoff(meta.iso, bookingsCutoffCache.count);
+      return;
+    }
+    const seq = ++bookingsCutoffCache.seq;
+    bookingsCutoffCache = { date: meta.iso, count: 0, loading: true, seq };
+    btn.disabled = true;
+    info.textContent = 'Contando reservas...';
+    try {
+      const count = await rpcCount('admin_count_bookings_before', { p_before: meta.iso });
+      if (seq !== bookingsCutoffCache.seq) return;
+      bookingsCutoffCache = { date: meta.iso, count: count, loading: false, seq: seq };
+      applyBookingsCutoff(meta.iso, count);
+    } catch (e) {
+      console.error(e);
+      if (seq !== bookingsCutoffCache.seq) return;
+      bookingsCutoffCache = { date: '', count: 0, loading: false, seq: seq };
+      info.textContent = 'No se pudo contar las reservas. Revisá que hayas ejecutado la migración de mantenimiento de reservas.';
+      btn.disabled = true;
+    }
   }
 
   function renderMaintenanceSection(){
@@ -1786,6 +1894,7 @@
         : 'Se borrarían ' + clo.count + ' cierres anteriores al ') + formatDate(clo.iso) + '.';
     }
     if (cloBtn) cloBtn.disabled = !clo.valid || clo.count === 0;
+    refreshBookingsCutoff();
   }
 
   async function rpcCount(fnName, args){
@@ -1826,6 +1935,13 @@
       if (!email) { err.textContent = 'No se pudo obtener tu correo.'; return; }
       ok.disabled = true;
       cancel.disabled = true;
+      // El respaldo incluye también las reservas web: hay que cargarlas antes de borrar.
+      const loaded = await ensureReservasLoaded(true);
+      if (!loaded) {
+        err.textContent = 'No se pudieron cargar las reservas web para el respaldo; no se borró nada.';
+        ok.disabled = false; cancel.disabled = false;
+        return;
+      }
       // Respaldo automático antes de cualquier borrado (se dispara en el clic, sin esperar la red)
       try { exportBackup(); } catch (eBackup) {
         console.error(eBackup);
@@ -1920,6 +2036,43 @@
       confirmLabel: 'Borrar inactivos',
       run: () => rpcCount('admin_purge_inactive_services'),
       doneMessage: 'Servicios inactivos eliminados'
+    });
+  }
+
+  async function handlePurgeBookingsBefore(){
+    if (!state.currentUser || state.currentUser.role !== 'admin') return;
+    const input = $('maint-bookings-before');
+    const meta = getBookingCutoffInfo(input ? input.value : '');
+    if (!meta.valid) {
+      toast(meta.reason === 'future' ? 'La fecha no puede ser posterior a hoy.' : 'Elegí una fecha válida.', 'warn');
+      if (input) input.focus();
+      return;
+    }
+    const loaded = await ensureReservasLoaded(true);
+    if (!loaded) { toast('No se pudieron cargar las reservas web; no se borró nada.', 'error'); return; }
+    let count;
+    try {
+      count = await rpcCount('admin_count_bookings_before', { p_before: meta.iso });
+    } catch (e) {
+      console.error(e);
+      toast('No se pudo contar las reservas. Revisá la migración de mantenimiento.', 'error');
+      return;
+    }
+    if (!count) { toast('No hay reservas web anteriores a esa fecha.', 'warn'); return; }
+    openPurgeConfirm({
+      title: '¿Borrar reservas web antiguas?',
+      summary: (count === 1
+        ? 'Se eliminará definitivamente 1 reserva web con fecha anterior al '
+        : 'Se eliminarán definitivamente ' + count + ' reservas web con fecha anterior al ')
+        + formatDate(meta.iso) + '. No se tocan las reservas de ese día ni las futuras. Antes se descarga un respaldo con las reservas.',
+      confirmLabel: 'Borrar reservas',
+      run: async () => {
+        const n = await rpcCount('admin_purge_bookings_before', { p_before: meta.iso });
+        reservasLoaded = false;
+        bookingsCutoffCache.date = '';
+        return n;
+      },
+      doneMessage: 'Reservas web anteriores eliminadas'
     });
   }
 
@@ -2111,14 +2264,24 @@
     if (expRecords) expRecords.addEventListener('click', exportRecordsCsv);
     const expClosures = $('maint-export-closures');
     if (expClosures) expClosures.addEventListener('click', exportClosuresCsv);
+    const expBookings = $('maint-export-bookings');
+    if (expBookings) expBookings.addEventListener('click', exportBookingsCsv);
     const expBackup = $('maint-export-backup');
-    if (expBackup) expBackup.addEventListener('click', () => { exportBackup(); toast('Respaldo completo descargado.', 'success'); });
+    if (expBackup) expBackup.addEventListener('click', async () => {
+      const ok = await ensureReservasLoaded(true);
+      if (!ok) toast('El respaldo no pudo incluir las reservas web. Revisá la conexión.', 'warn');
+      exportBackup();
+      toast('Respaldo completo descargado.', 'success');
+    });
     const recBefore = $('maint-records-before');
     if (recBefore) recBefore.addEventListener('input', renderMaintenanceSection);
     if (recBefore) recBefore.addEventListener('change', renderMaintenanceSection);
     const cloBefore = $('maint-closures-before');
     if (cloBefore) cloBefore.addEventListener('input', renderMaintenanceSection);
     if (cloBefore) cloBefore.addEventListener('change', renderMaintenanceSection);
+    const bookingsBefore = $('maint-bookings-before');
+    if (bookingsBefore) bookingsBefore.addEventListener('input', () => refreshBookingsCutoff(true));
+    if (bookingsBefore) bookingsBefore.addEventListener('change', () => refreshBookingsCutoff(true));
     const purgeTrash = $('maint-purge-trash');
     if (purgeTrash) purgeTrash.addEventListener('click', handlePurgeTrash);
     const purgeRecBefore = $('maint-purge-records-before');
@@ -2127,6 +2290,8 @@
     if (purgeCloBefore) purgeCloBefore.addEventListener('click', handlePurgeClosuresBefore);
     const purgeInactive = $('maint-purge-inactive-services');
     if (purgeInactive) purgeInactive.addEventListener('click', handlePurgeInactiveServices);
+    const purgeBookings = $('maint-purge-bookings-before');
+    if (purgeBookings) purgeBookings.addEventListener('click', handlePurgeBookingsBefore);
 
     const resSave = $('res-save-settings');
     if (resSave) resSave.addEventListener('click', saveReservasSettings);
