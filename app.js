@@ -37,6 +37,7 @@
       barbers: [],
       records: [],
       closures: [],
+      bookings: [],
     };
   }
 
@@ -60,6 +61,7 @@
     barberPeriod: 'today',
     lastRecordId: null,
     selectedConfigBarberId: null,
+    myBookingsError: '',
   };
 
 
@@ -410,6 +412,19 @@
     return { data: rows, error: null };
   }
 
+  const MY_BOOKINGS_SELECT_ADMIN = 'id,booking_date,start_time,duration_min,service_name,barber_id,client_name,client_phone,note,deposit_confirmed,status,source,created_at';
+  const MY_BOOKINGS_SELECT_BARBER = 'id,booking_date,start_time,service_name,client_name,status,created_at';
+
+  function fetchMyBookings(user) {
+    const isAdmin = !!(user && user.role === 'admin');
+    return sbEnsure().from('bookings')
+      .select(isAdmin ? MY_BOOKINGS_SELECT_ADMIN : MY_BOOKINGS_SELECT_BARBER)
+      .eq('barber_id', user.id)
+      .order('booking_date', { ascending: false })
+      .order('start_time', { ascending: false })
+      .limit(200);
+  }
+
   async function loadDataFromServer() {
     sbEnsure();
     const profile = await fetchMyProfile();
@@ -420,7 +435,7 @@
     }
     state.currentUser = profile;
 
-    const [settingsRes, servicesRes, recordsRes, closuresRes, profilesRes] = await Promise.all([
+    const [settingsRes, servicesRes, recordsRes, closuresRes, profilesRes, myBookingsRes] = await Promise.all([
       sbEnsure().from('settings').select('*').eq('id', 1).maybeSingle(),
       profile.role === 'admin'
         ? sbEnsure().from('services').select('*').order('created_at', { ascending: true })
@@ -434,10 +449,15 @@
       profile.role === 'admin'
         ? sbEnsure().from('profiles').select('*').order('created_at', { ascending: true })
         : Promise.resolve({ data: [profile], error: null }),
+      fetchMyBookings(profile),
     ]);
 
     const firstErr = [settingsRes, servicesRes, recordsRes, closuresRes, profilesRes].map(r => r && r.error).find(Boolean);
     if (firstErr) throw firstErr;
+
+    const myBookingsFailed = !!(myBookingsRes && myBookingsRes.error);
+    if (myBookingsFailed) console.warn('No se pudieron cargar tus reservas web:', myBookingsRes.error);
+    state.myBookingsError = myBookingsFailed ? ((myBookingsRes.error && myBookingsRes.error.message) || 'No se pudieron cargar tus reservas web.') : '';
 
     const biz = settingsRes.data || {};
     const business = {
@@ -465,6 +485,7 @@
       barbers: (profilesRes.data || []).map(mapProfile),
       records: (recordsRes.data || []).map(mapRecord),
       closures: (closuresRes.data || []).map(mapClosure),
+      bookings: (!myBookingsFailed && myBookingsRes && Array.isArray(myBookingsRes.data)) ? myBookingsRes.data : [],
     };
   }
 
@@ -678,6 +699,7 @@
     });
 
     renderBarberSection();
+    renderMyBookingsSection();
     if (isAdmin) {
       renderAdminSection();
       renderConfigSection();
@@ -689,6 +711,7 @@
   function switchSection(sectionId) {
     state.activeSection = sectionId;
     renderApp();
+    if (sectionId === 'section-mis-reservas' && state.currentUser) refreshMyBookings();
   }
   // --------------------------------------------------
   // RENDER: PANEL BARBERO
@@ -738,6 +761,7 @@
 
     renderLastRecord();
     renderBarberRecords();
+    renderBarberBookingsPreview();
   }
 
   function renderLastRecord() {
@@ -803,6 +827,185 @@
       tr.appendChild(tdAction);
       tbody.appendChild(tr);
     });
+  }
+
+  // --------------------------------------------------
+  // RESERVAS WEB DEL BARBERO (panel y "Mis reservas")
+  // --------------------------------------------------
+  function bookingDateLabel(d) {
+    const p = String(d || '').slice(0, 10).split('-');
+    return p.length === 3 ? (p[2] + '/' + p[1] + '/' + p[0]) : (d || '-');
+  }
+
+  function bookingTimeLabel(t) {
+    const s = String(t || '').slice(0, 5);
+    return s || '-';
+  }
+
+  function bookingStatusInfo(status) {
+    const map = {
+      confirmada: { label: 'Confirmada', cls: 'status-confirmed' },
+      cancelada: { label: 'Cancelada', cls: 'status-cancelled' },
+      completada: { label: 'Completada', cls: 'status-confirmed' },
+      no_asistio: { label: 'No asistió', cls: 'status-pending' }
+    };
+    return map[status] || { label: status || '-', cls: 'status-cash' };
+  }
+
+  function sortBookingsByDateDesc(list) {
+    return (list || []).slice().sort((a, b) => {
+      const ka = String(a.booking_date || '') + ' ' + String(a.start_time || '');
+      const kb = String(b.booking_date || '') + ' ' + String(b.start_time || '');
+      return kb.localeCompare(ka);
+    });
+  }
+
+  function sortBookingsByCreatedDesc(list) {
+    return (list || []).slice().sort((a, b) => {
+      const ca = String(a.created_at || '');
+      const cb = String(b.created_at || '');
+      if (ca !== cb) return cb.localeCompare(ca);
+      const ka = String(a.booking_date || '') + ' ' + String(a.start_time || '');
+      const kb = String(b.booking_date || '') + ' ' + String(b.start_time || '');
+      return kb.localeCompare(ka);
+    });
+  }
+
+  function myBookingsErrorText() {
+    return state.myBookingsError ? ('No se pudieron cargar tus reservas web: ' + state.myBookingsError) : '';
+  }
+
+  function isAdminUser() {
+    return !!(state.currentUser && state.currentUser.role === 'admin');
+  }
+
+  // El barbero no administrador ve menos datos que el administrador.
+  const BOOKING_COLS_BARBER = ['Fecha', 'Hora', 'Servicio', 'Cliente', 'Acción'];
+  const BOOKING_COLS_ADMIN = ['Fecha', 'Hora', 'Servicio', 'Cliente', 'Teléfono', 'Seña', 'Estado', 'Nota', 'Acción'];
+
+  function renderBookingsHead(headEl, isAdmin) {
+    if (!headEl) return;
+    headEl.innerHTML = '';
+    (isAdmin ? BOOKING_COLS_ADMIN : BOOKING_COLS_BARBER).forEach((label) => {
+      const th = document.createElement('th');
+      th.textContent = label;
+      headEl.appendChild(th);
+    });
+  }
+
+  function appendBookingRow(tbody, bk, isAdmin, msgId) {
+    const tr = document.createElement('tr');
+    const add = (text, cls) => {
+      const td = document.createElement('td');
+      if (cls) td.className = cls;
+      td.textContent = text;
+      tr.appendChild(td);
+    };
+    add(bookingDateLabel(bk.booking_date), 'td-num');
+    add(bookingTimeLabel(bk.start_time), 'td-num');
+    add(bk.service_name || '-', 'td-strong');
+    add(bk.client_name || '-');
+    if (isAdmin) {
+      add(bk.client_phone || '-');
+      add(bk.deposit_confirmed ? 'Sí' : 'No', 'td-muted');
+      const st = bookingStatusInfo(bk.status);
+      const tdStatus = document.createElement('td');
+      tdStatus.appendChild(el('span', { className: 'status-pill ' + st.cls, text: st.label }));
+      tr.appendChild(tdStatus);
+      add(bk.note || '-', 'td-muted');
+    }
+    const tdAction = document.createElement('td');
+    if (bk.status === 'confirmada') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-danger btn-small';
+      btn.textContent = 'Cancelar';
+      btn.addEventListener('click', () => cancelBooking(bk, btn, msgId));
+      tdAction.appendChild(btn);
+    } else {
+      tdAction.className = 'td-muted';
+      tdAction.textContent = isAdmin ? '—' : bookingStatusInfo(bk.status).label;
+    }
+    tr.appendChild(tdAction);
+    tbody.appendChild(tr);
+  }
+
+  function appendBookingEmptyRow(tbody, colSpan, text) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = colSpan;
+    td.className = 'muted';
+    td.textContent = text;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+
+  function renderBarberBookingsPreview() {
+    const tbody = $('barber-bookings-body');
+    if (!tbody) return;
+    const admin = isAdminUser();
+    renderBookingsHead($('barber-bookings-head'), admin);
+    tbody.innerHTML = '';
+    const msg = $('barber-bookings-msg');
+    if (msg) msg.textContent = myBookingsErrorText();
+    const list = sortBookingsByCreatedDesc(state.data.bookings).slice(0, 5);
+    if (!list.length) {
+      appendBookingEmptyRow(tbody, admin ? BOOKING_COLS_ADMIN.length : BOOKING_COLS_BARBER.length,
+        state.myBookingsError ? 'No se pudieron cargar las reservas.' : 'Todavía no tenés reservas web.');
+      return;
+    }
+    list.forEach((bk) => appendBookingRow(tbody, bk, admin, 'barber-bookings-msg'));
+  }
+
+  function renderMyBookingsSection() {
+    const tbody = $('my-bookings-body');
+    if (!tbody) return;
+    const admin = isAdminUser();
+    renderBookingsHead($('my-bookings-head'), admin);
+    tbody.innerHTML = '';
+    const msg = $('my-bookings-msg');
+    if (msg) msg.textContent = myBookingsErrorText();
+    const summary = $('my-bookings-summary');
+    const list = sortBookingsByDateDesc(state.data.bookings);
+    if (summary) {
+      if (state.myBookingsError) {
+        summary.textContent = 'No se pudo obtener el listado de reservas.';
+      } else if (!list.length) {
+        summary.textContent = 'Todavía no tenés reservas asociadas a tu perfil.';
+      } else {
+        const confirmadas = list.filter((b) => b.status === 'confirmada').length;
+        summary.textContent = 'Tenés ' + list.length + (list.length === 1 ? ' reserva asociada' : ' reservas asociadas') + ' a tu perfil'
+          + (confirmadas ? ' · ' + confirmadas + (confirmadas === 1 ? ' confirmada' : ' confirmadas') : '') + '.';
+      }
+    }
+    if (!list.length) {
+      appendBookingEmptyRow(tbody, admin ? BOOKING_COLS_ADMIN.length : BOOKING_COLS_BARBER.length,
+        state.myBookingsError ? 'No se pudieron cargar las reservas.' : 'Todavía no tenés reservas web asociadas a tu perfil.');
+      return;
+    }
+    list.forEach((bk) => appendBookingRow(tbody, bk, admin, 'my-bookings-msg'));
+  }
+
+  async function refreshMyBookings() {
+    const user = state.currentUser;
+    if (!user) return;
+    const btn = $('my-bookings-refresh');
+    if (btn) btn.disabled = true;
+    const msg = $('my-bookings-msg');
+    if (msg) msg.textContent = 'Actualizando reservas...';
+    try {
+      const res = await fetchMyBookings(user);
+      if (res.error) throw res.error;
+      state.data.bookings = res.data || [];
+      state.myBookingsError = '';
+    } catch (e) {
+      console.error('Error actualizando mis reservas:', e);
+      state.myBookingsError = (e && e.message) ? e.message : 'Error al cargar.';
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+    renderBarberBookingsPreview();
+    renderMyBookingsSection();
   }
 
   function renderAdminSection() {
@@ -2384,6 +2587,11 @@
       });
     });
 
+    const btnMyBookingsAll = $('barber-bookings-see-all');
+    if (btnMyBookingsAll) btnMyBookingsAll.addEventListener('click', () => switchSection('section-mis-reservas'));
+    const btnMyBookingsRefresh = $('my-bookings-refresh');
+    if (btnMyBookingsRefresh) btnMyBookingsRefresh.addEventListener('click', refreshMyBookings);
+
     // Barber period filter
     const barberFilter = $('barber-filter-period');
     if (barberFilter) barberFilter.addEventListener('change', (e) => {
@@ -3086,24 +3294,47 @@
     });
   }
 
-  async function cancelReservaWeb(booking, btn) {
+  async function cancelBooking(booking, btn, msgId) {
     if (!booking) return;
-    const hora = String(booking.start_time || '').slice(0, 5);
-    if (!confirm('¿Cancelar la reserva de ' + (booking.client_name || 'el cliente') + ' del ' + (booking.booking_date || '') + ' a las ' + hora + '? El horario vuelve a quedar libre en la web.')) return;
+    const fecha = bookingDateLabel(booking.booking_date);
+    const hora = bookingTimeLabel(booking.start_time);
+    if (!confirm('¿Cancelar la reserva de ' + (booking.client_name || 'el cliente') + ' del ' + fecha + ' a las ' + hora + '? El horario vuelve a quedar libre en la web.')) return;
     if (btn) btn.disabled = true;
-    const msg = $('res-bookings-msg');
+    const admin = isAdminUser();
+    const target = msgId ? $(msgId) : null;
     try {
-      const { data, error } = await sbEnsure().from('bookings').update({ status: 'cancelada' }).eq('id', booking.id).eq('status', 'confirmada').select('id,status');
-      if (error) throw error;
-      if (!data || !data.length) throw new Error('La reserva ya no estaba confirmada.');
+      if (admin) {
+        const { data, error } = await sbEnsure().from('bookings').update({ status: 'cancelada' }).eq('id', booking.id).eq('status', 'confirmada').select('id,status');
+        if (error) throw error;
+        if (!data || !data.length) throw new Error('La reserva ya no estaba confirmada.');
+      } else {
+        // El barbero no administrador cancela mediante una función segura de Supabase
+        // que solo permite cancelar sus propias reservas confirmadas.
+        const { error } = await sbEnsure().rpc('cancel_my_booking', { p_booking_id: booking.id });
+        if (error) throw error;
+      }
       booking.status = 'cancelada';
+      const mine = (state.data.bookings || []).find((b) => b.id === booking.id);
+      if (mine) mine.status = 'cancelada';
+      const inReservas = (reservasData.bookings || []).find((b) => b.id === booking.id);
+      if (inReservas) inReservas.status = 'cancelada';
       renderReservasBookings();
-      if (msg) msg.textContent = 'Reserva de ' + (booking.client_name || 'el cliente') + ' cancelada. El horario quedó libre en la web.';
+      renderBarberBookingsPreview();
+      renderMyBookingsSection();
+      if (target) target.textContent = 'Reserva de ' + (booking.client_name || 'el cliente') + ' cancelada. El horario quedó libre en la web.';
     } catch (e) {
-      console.error(e);
-      if (msg) msg.textContent = 'No se pudo cancelar: ' + (e.message || e);
+      console.error('Error al cancelar reserva:', e);
+      let text = (e && e.message) ? e.message : 'Error al cancelar.';
+      if (/cancel_my_booking|schema cache|does not exist|function .* not found/i.test(text)) {
+        text = 'La cancelación para barberos todavía no está activada. Avisá al administrador.';
+      }
+      if (target) target.textContent = 'No se pudo cancelar la reserva: ' + text;
       if (btn) btn.disabled = false;
     }
+  }
+
+  async function cancelReservaWeb(booking, btn) {
+    await cancelBooking(booking, btn, 'res-bookings-msg');
   }
 
   async function init() {

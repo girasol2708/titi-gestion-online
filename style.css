@@ -594,6 +594,7 @@ select.input option { background: #1a1917; color: #f3eee8; }
 }
 .status-pending { color: #f2d9a6; background: #2d2618; border: 1px solid #5e4d28; }
 .status-confirmed { color: #bde3ca; background: #1a2a22; border: 1px solid #365544; }
+.status-cancelled { color: #f0b8b1; background: #2f1d1c; border: 1px solid #633732; }
 .status-cash { color: #d7d1c8; background: #232220; border: 1px solid #3e3c39; }
 .type-pill {
   display: inline-flex; padding: 4px 8px; border-radius: 6px;
