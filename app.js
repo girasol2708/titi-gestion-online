@@ -2556,6 +2556,68 @@
     showLogin();
   }
 
+  // --------------------------------------------------
+  // CÓDIGO QR DE RESERVAS
+  // --------------------------------------------------
+  function bookingPublicUrl() {
+    const url = String((CFG.BOOKING_PUBLIC_URL || '')).trim();
+    return url || 'https://peluqueria-titi-formental.vercel.app/';
+  }
+
+  async function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    if (!ok) throw new Error('No se pudo copiar.');
+  }
+
+  async function shareQrLink(url, title, msgId) {
+    const msg = $(msgId);
+    if (msg) msg.textContent = '';
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: title + ' · Peluquería Titi Formental',
+          text: 'Escaneá el código QR o abrí este enlace:',
+          url: url
+        });
+        if (msg) msg.textContent = 'Enlace compartido.';
+        return;
+      }
+      await copyText(url);
+      if (msg) msg.textContent = 'Enlace copiado. Pegalo en WhatsApp o donde quieras compartirlo.';
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      try {
+        await copyText(url);
+        if (msg) msg.textContent = 'Enlace copiado. Pegalo donde quieras compartirlo.';
+      } catch (err) {
+        if (msg) msg.textContent = 'No se pudo copiar. Podés copiar el enlace que aparece arriba.';
+      }
+    }
+  }
+
+  function setupQrSection() {
+    const url = bookingPublicUrl();
+    const urlEl = $('qr-url-reservas');
+    if (urlEl) {
+      urlEl.textContent = url;
+      urlEl.href = url;
+    }
+    const shareBtn = $('qr-share-reservas');
+    if (shareBtn) shareBtn.addEventListener('click', () => shareQrLink(url, 'Página de reservas', 'qr-msg-reservas'));
+  }
+
   function bindEvents() {
     // Login
     const loginForm = $('login-form');
@@ -2591,6 +2653,8 @@
     if (btnMyBookingsAll) btnMyBookingsAll.addEventListener('click', () => switchSection('section-mis-reservas'));
     const btnMyBookingsRefresh = $('my-bookings-refresh');
     if (btnMyBookingsRefresh) btnMyBookingsRefresh.addEventListener('click', refreshMyBookings);
+
+    setupQrSection();
 
     // Barber period filter
     const barberFilter = $('barber-filter-period');

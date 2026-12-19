@@ -104,6 +104,12 @@
           </span>
           <span class="nav-text">Mis reservas</span>
         </button>
+        <button class="nav-btn" data-section="section-qr" id="nav-qr" type="button">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M14 14h3v3h-3zM19 14h2M19 19h2v2h-2M14 19v2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="nav-text">Código QR</span>
+        </button>
         <button class="nav-btn admin-only" data-section="section-admin" id="nav-admin" type="button">
           <span class="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 3v18h18"/><path d="M7 16l4-6 4 3 5-8" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -281,6 +287,34 @@
               </table>
             </div>
           </div>
+        </section>
+
+        <!-- ============ SECCIÓN: CÓDIGO QR ============ -->
+        <section id="section-qr" class="section hidden">
+          <div class="section-header">
+            <div>
+              <p class="eyebrow">Para compartir</p>
+              <h2>Código QR de reservas</h2>
+              <p class="muted">Tus clientes lo escanean con la cámara del celular y se abre la página de reservas.</p>
+            </div>
+          </div>
+
+          <article class="card qr-card">
+            <div class="qr-card-head">
+              <span class="qr-badge qr-badge-clients">Clientes</span>
+              <h3>Página de reservas</h3>
+              <p class="muted small">Al escanearlo con el móvil se abre la web para pedir turno. También lo podés imprimir y pegar en el local.</p>
+            </div>
+            <div class="qr-frame">
+              <img src="assets/qr-reservas.png" alt="Código QR de la página de reservas" width="360" height="360">
+            </div>
+            <a class="qr-url" id="qr-url-reservas" href="#" target="_blank" rel="noopener"></a>
+            <div class="qr-actions">
+              <button class="btn btn-primary btn-small" id="qr-share-reservas" type="button">Compartir enlace</button>
+              <a class="btn btn-ghost btn-small" id="qr-download-reservas" href="assets/qr-reservas.png" download="qr-reservas-titi-formental.png">Descargar QR</a>
+            </div>
+            <p class="qr-msg muted small" id="qr-msg-reservas" role="status" aria-live="polite"></p>
+          </article>
         </section>
 
         <!-- ============ SECCIÓN: RESUMEN ADMIN ============ -->
