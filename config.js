@@ -5,6 +5,8 @@
 window.TITI_CONFIG = {
   SUPABASE_URL: "https://uvnucedjwlvkyrlpslvf.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_tjoNREXre9mlSGckCD1JEg_IOMtYLfn",
+  // URL pública donde se publica la web de reservas (para previsualizar fotos iniciales relativas en la galería)
+  BOOKING_PUBLIC_URL: "https://peluqueria-titi-formental.vercel.app/",
   BUSINESS: {
     name: "Peluquería Titi Formental Unisex",
     address: "Ciudad Nueva 1222, Asunción, Paraguay",

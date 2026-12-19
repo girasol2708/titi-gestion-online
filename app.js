@@ -326,11 +326,13 @@
       phone: row.phone || '',
       email: row.email || '',
       photo: row.photo || '',
+      show_in_booking: row.show_in_booking !== false,
     };
   }
   function mapService(row) {
     const barberPct = clampPercent(row.barber_pct == null ? 50 : row.barber_pct);
-    return { id: row.id, barberId: row.barber_id || null, name: row.name || 'Servicio', price: Math.round(Number(row.price)||0), barberPct, shopPct: 100 - barberPct, active: row.active !== false };
+    const dur = Math.round(Number(row.duration_min));
+    return { id: row.id, barberId: row.barber_id || null, name: row.name || 'Servicio', price: Math.round(Number(row.price)||0), barberPct, shopPct: 100 - barberPct, durationMin: (Number.isFinite(dur) && dur >= 5 && dur <= 480) ? dur : 30, active: row.active !== false, show_in_booking: row.show_in_booking !== false };
   }
   function mapRecord(row) {
     return {
@@ -642,7 +644,7 @@
     });
 
     // Si un barbero intenta estar en una sección de admin
-    if (!isAdmin && (state.activeSection === 'section-admin' || state.activeSection === 'section-config' || state.activeSection === 'section-maintenance')) {
+    if (!isAdmin && (state.activeSection === 'section-admin' || state.activeSection === 'section-config' || state.activeSection === 'section-maintenance' || state.activeSection === 'section-reservas')) {
       state.activeSection = 'section-barbero';
     }
 
@@ -661,6 +663,7 @@
       renderAdminSection();
       renderConfigSection();
       renderMaintenanceSection();
+      renderReservasSection();
     }
   }
 
@@ -1410,7 +1413,7 @@
     const barber = getSelectedConfigBarber();
     if (!barber) {
       const tr = el('tr', { className: 'empty-row' });
-      tr.appendChild(el('td', { attrs: { colspan: '7' }, text: 'Primero creá un barbero (en Supabase) y después configurá sus servicios.' }));
+      tr.appendChild(el('td', { attrs: { colspan: '8' }, text: 'Primero creá un barbero (en Supabase) y después configurá sus servicios.' }));
       tbody.appendChild(tr);
       return;
     }
@@ -1418,7 +1421,7 @@
     const services = state.data.services.filter((sv) => sv.barberId === barber.id);
     if (services.length === 0) {
       const tr = el('tr', { className: 'empty-row' });
-      tr.appendChild(el('td', { attrs: { colspan: '7' }, text: 'Este barbero no tiene servicios configurados. Agregá uno abajo.' }));
+      tr.appendChild(el('td', { attrs: { colspan: '8' }, text: 'Este barbero no tiene servicios configurados. Agregá uno abajo.' }));
       tbody.appendChild(tr);
       return;
     }
@@ -1427,6 +1430,7 @@
       const tr = el('tr');
       tr.appendChild(el('td', { html: '<span class="td-strong">' + escapeHTML(svc.name) + '</span>' }));
       tr.appendChild(el('td', { className: 'td-money', text: formatMoney(svc.price) }));
+      tr.appendChild(el('td', { text: String(svc.durationMin || 30) + ' min' }));
       tr.appendChild(el('td', { text: String(svc.barberPct) + '%' }));
       tr.appendChild(el('td', { className: 'td-muted', text: String(svc.shopPct) + '%' }));
       const gains = calcAmounts(svc, svc.price);
@@ -1492,6 +1496,12 @@
     priceInput.value = String(Number(svc.price) || 0);
     priceField.appendChild(priceInput);
 
+    const durationField = el('label', { className: 'field' });
+    durationField.appendChild(el('span', { className: 'field-label', text: 'Duración (min)' }));
+    const durationInput = el('input', { className: 'input', attrs: { type: 'number', min: '5', max: '480', step: '5' } });
+    durationInput.value = String(svc.durationMin || 30);
+    durationField.appendChild(durationInput);
+
     const pctGrid = el('div', { className: 'form-grid' });
     const barberPctField = el('label', { className: 'field' });
     barberPctField.appendChild(el('span', { className: 'field-label', text: '% para el barbero' }));
@@ -1523,7 +1533,7 @@
     priceInput.addEventListener('input', refreshSplitPreview);
     refreshSplitPreview();
 
-    wrap.appendChild(nameField); wrap.appendChild(priceField); wrap.appendChild(pctGrid); wrap.appendChild(hint); wrap.appendChild(preview); wrap.appendChild(err);
+    wrap.appendChild(nameField); wrap.appendChild(priceField); wrap.appendChild(durationField); wrap.appendChild(pctGrid); wrap.appendChild(hint); wrap.appendChild(preview); wrap.appendChild(err);
 
     const cancel = el('button', { className: 'btn btn-ghost', type: 'button', text: 'Cancelar' });
     cancel.addEventListener('click', closeModal);
@@ -1532,15 +1542,18 @@
       const name = nameInput.value.trim();
       const priceRaw = priceInput.value.trim();
       const price = Number(priceRaw);
+      const durationRaw = durationInput.value.trim();
+      const durationMin = Number(durationRaw);
       const barberPctNum = Number(barberPctInput.value.trim());
       if (!name) { err.textContent = 'Escribí el nombre del servicio.'; nameInput.focus(); return; }
       if (name.length > 50) { err.textContent = 'El nombre del servicio no puede superar los 50 caracteres.'; nameInput.focus(); return; }
       if (!priceRaw || !isValidPriceValue(price)) { err.textContent = 'Ingresá un precio válido (entero, mayor a 0 y hasta 1.000.000.000).'; priceInput.focus(); return; }
+      if (durationRaw === '' || !Number.isInteger(durationMin) || durationMin < 5 || durationMin > 480) { err.textContent = 'La duración tiene que ser un número entero entre 5 y 480 minutos.'; durationInput.focus(); return; }
       if (!Number.isFinite(barberPctNum) || barberPctNum < 0 || barberPctNum > 100) { err.textContent = 'El % para el barbero tiene que estar entre 0 y 100.'; barberPctInput.focus(); return; }
       const barberPct = clampPercent(barberPctNum);
       save.disabled = true;
       try {
-        const { error } = await sbEnsure().from('services').update({ name, price, barber_pct: barberPct }).eq('id', svc.id);
+        const { error } = await sbEnsure().from('services').update({ name, price, duration_min: durationMin, barber_pct: barberPct }).eq('id', svc.id);
         if (error) throw error;
         closeModal();
         await loadDataFromServer();
@@ -1560,6 +1573,8 @@
     const barber = getSelectedConfigBarber();
     const name = $('new-svc-name').value.trim();
     const priceRaw = $('new-svc-price').value.trim();
+    const durationRaw = $('new-svc-duration').value.trim();
+    const durationMin = Number(durationRaw);
     const barberPctRaw = $('new-svc-barber-pct').value.trim();
     const shopPctRaw = $('new-svc-shop-pct').value.trim();
     const price = Number(priceRaw);
@@ -1571,6 +1586,7 @@
     if (!name) { msg.textContent = 'Escribí el nombre del servicio.'; msg.classList.add('error'); return; }
     if (name.length > 50) { msg.textContent = 'El nombre del servicio no puede superar los 50 caracteres.'; msg.classList.add('error'); return; }
     if (!priceRaw || !isValidPriceValue(price)) { msg.textContent = 'Ingresá un precio válido (entero, mayor a 0 y hasta 1.000.000.000).'; msg.classList.add('error'); return; }
+    if (durationRaw === '' || !Number.isInteger(durationMin) || durationMin < 5 || durationMin > 480) { msg.textContent = 'La duración tiene que ser un número entero entre 5 y 480 minutos.'; msg.classList.add('error'); return; }
     const barberPctNum = Number(barberPctRaw);
     if (barberPctRaw === '' || !Number.isFinite(barberPctNum)) { msg.textContent = 'Ingresá el % para el barbero (0 a 100).'; msg.classList.add('error'); return; }
     if (barberPctNum < 0 || barberPctNum > 100) { msg.textContent = 'El % para el barbero tiene que estar entre 0 y 100.'; msg.classList.add('error'); return; }
@@ -1579,10 +1595,11 @@
     const submitBtn = e.currentTarget ? e.currentTarget.querySelector('button[type="submit"]') : null;
     if (submitBtn) submitBtn.disabled = true;
     try {
-      const { error } = await sbEnsure().from('services').insert({ barber_id: barber.id, name, price, barber_pct: barberPct, active: true });
+      const { error } = await sbEnsure().from('services').insert({ barber_id: barber.id, name, price, duration_min: durationMin, barber_pct: barberPct, active: true, show_in_booking: true });
       if (error) throw error;
       $('new-svc-name').value = '';
       $('new-svc-price').value = '';
+      $('new-svc-duration').value = '30';
       $('new-svc-barber-pct').value = '';
       $('new-svc-shop-pct').value = '';
       await loadDataFromServer();
@@ -2111,6 +2128,15 @@
     const purgeInactive = $('maint-purge-inactive-services');
     if (purgeInactive) purgeInactive.addEventListener('click', handlePurgeInactiveServices);
 
+    const resSave = $('res-save-settings');
+    if (resSave) resSave.addEventListener('click', saveReservasSettings);
+    const resAddHol = $('res-add-holiday');
+    if (resAddHol) resAddHol.addEventListener('click', addReservaHoliday);
+    const resUpGal = $('res-upload-gallery');
+    if (resUpGal) resUpGal.addEventListener('click', uploadReservaGallery);
+    const resBookingsRetry = $('res-bookings-retry');
+    if (resBookingsRetry) resBookingsRetry.addEventListener('click', retryReservasLoad);
+
     // (versión en línea: sin QR y sin respaldo local)
 
     // Al escribir un porcentaje se completa el otro para sumar 100%
@@ -2156,6 +2182,433 @@
         else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       }
     });
+  }
+
+
+  // --------------------------------------------------
+  // RESERVAS WEB (admin)
+  // --------------------------------------------------
+  let reservasLoaded = false;
+  let reservasLoading = false;
+  let reservasLoadFailed = false;
+  let reservasData = { settings: null, holidays: [], gallery: [], bookings: [] };
+
+  async function ensureReservasLoaded(force) {
+    if (reservasLoading) return false;
+    if (reservasLoaded && !force) return true;
+    if (reservasLoadFailed && !force) return false;
+    reservasLoading = true;
+    reservasLoadFailed = false;
+    try {
+      const [sRes, hRes, gRes, bRes] = await Promise.all([
+        sbEnsure().from('booking_settings').select('*').eq('id', 1).maybeSingle(),
+        sbEnsure().from('booking_holidays').select('day,label').order('day', { ascending: true }),
+        sbEnsure().from('booking_gallery').select('id,image_url,caption,sort_order,active,created_at,storage_path').order('sort_order', { ascending: true }).order('created_at', { ascending: false }),
+        sbEnsure().from('bookings').select('id,booking_date,start_time,duration_min,service_name,barber_id,client_name,client_phone,note,deposit_confirmed,status,source,created_at').order('booking_date', { ascending: false }).order('start_time', { ascending: false }).limit(300)
+      ]);
+      if (sRes.error) throw sRes.error;
+      if (hRes.error) throw hRes.error;
+      if (gRes.error) throw gRes.error;
+      if (bRes.error) throw bRes.error;
+      reservasData.settings = sRes.data || {};
+      reservasData.holidays = hRes.data || [];
+      reservasData.gallery = gRes.data || [];
+      reservasData.bookings = bRes.data || [];
+      reservasLoaded = true;
+      reservasLoadFailed = false;
+      return true;
+    } catch (e) {
+      console.error('Error cargando reservas web:', e);
+      reservasLoadFailed = true;
+      const msg = $('res-settings-msg');
+      if (msg) msg.textContent = 'No se pudo cargar la configuración de reservas: ' + (e.message || e) + '. Revisá que hayas ejecutado las migraciones SQL (v2, v2-1 y v2-2).';
+      return false;
+    } finally {
+      reservasLoading = false;
+    }
+  }
+
+  async function retryReservasLoad() {
+    if (reservasLoading) return;
+    await ensureReservasLoaded(true);
+    if (state.activeSection === 'section-reservas') renderReservasSection();
+  }
+
+  function renderReservasSection() {
+    if (!state.currentUser || state.currentUser.role !== 'admin') return;
+    // Cargar una sola vez; si falla, no se reintenta automáticamente (se usa el botón Reintentar).
+    if (!reservasLoaded && !reservasLoading && !reservasLoadFailed) {
+      ensureReservasLoaded().then(() => {
+        if (state.activeSection === 'section-reservas') renderReservasSection();
+      });
+    }
+    renderReservasSettings();
+    renderReservasBarbers();
+    renderReservasServices();
+    renderReservasHolidays();
+    renderReservasGallery();
+    renderReservasBookings();
+  }
+
+  function renderReservasSettings() {
+    const s = reservasData.settings || {};
+    const setVal = (id, v) => { const n = $(id); if (n && document.activeElement !== n) n.value = (v === null || v === undefined) ? '' : v; };
+    setVal('res-address', s.address_text || 'Avenida Silvio Pettirossi / Pai Pérez, Barrio Nueva Asunción, Asunción');
+    setVal('res-maps', s.maps_url || 'https://maps.app.goo.gl/yAqzt8ioTiZiUU7h9');
+    setVal('res-whatsapp', s.whatsapp || '595991534837');
+    setVal('res-deposit-amount', s.deposit_amount ?? 50000);
+    setVal('res-deposit-alias', s.deposit_alias || '');
+    setVal('res-deposit-instructions', s.deposit_instructions || '');
+    setVal('res-weekday-open', (s.weekday_open || '08:30').slice(0,5));
+    setVal('res-weekday-close', (s.weekday_close || '19:30').slice(0,5));
+    setVal('res-sunday-open', (s.sunday_open || '09:00').slice(0,5));
+    setVal('res-sunday-close', (s.sunday_close || '14:00').slice(0,5));
+    setVal('res-late-minutes', s.late_minutes ?? 5);
+    setVal('res-slot-step', s.slot_step_min ?? 15);
+  }
+
+  async function saveReservasSettings() {
+    const msg = $('res-settings-msg');
+    if (msg) msg.textContent = 'Guardando...';
+    const payload = {
+      id: 1,
+      address_text: ($('res-address').value || '').trim(),
+      maps_url: ($('res-maps').value || '').trim(),
+      whatsapp: String(($('res-whatsapp').value || '')).replace(/\D+/g, ''),
+      deposit_amount: Math.max(0, parseInt($('res-deposit-amount').value, 10) || 0),
+      deposit_alias: ($('res-deposit-alias').value || '').trim(),
+      deposit_instructions: ($('res-deposit-instructions').value || '').trim(),
+      weekday_open: $('res-weekday-open').value || '08:30',
+      weekday_close: $('res-weekday-close').value || '19:30',
+      sunday_open: $('res-sunday-open').value || '09:00',
+      sunday_close: $('res-sunday-close').value || '14:00',
+      late_minutes: Math.max(0, Math.min(60, parseInt($('res-late-minutes').value, 10) || 0)),
+      slot_step_min: Math.max(5, Math.min(60, parseInt($('res-slot-step').value, 10) || 15))
+    };
+    if (payload.whatsapp.length < 6) { if (msg) msg.textContent = 'El WhatsApp debe tener al menos 6 números.'; return; }
+    if (!payload.address_text) { if (msg) msg.textContent = 'Escribí la dirección del negocio.'; return; }
+    if (payload.maps_url && !/^https?:\/\//i.test(payload.maps_url)) { if (msg) msg.textContent = 'El enlace de Google Maps debe empezar con https://'; return; }
+    if (payload.weekday_open >= payload.weekday_close || payload.sunday_open >= payload.sunday_close) { if (msg) msg.textContent = 'La hora de cierre debe ser mayor que la de apertura.'; return; }
+    try {
+      const { error } = await sbEnsure().from('booking_settings').upsert(payload, { onConflict: 'id' });
+      if (error) throw error;
+      reservasData.settings = Object.assign({}, reservasData.settings, payload);
+      if (msg) msg.textContent = 'Configuración guardada.';
+    } catch (e) {
+      console.error(e);
+      if (msg) msg.textContent = 'No se pudo guardar: ' + (e.message || e);
+    }
+  }
+
+  function renderReservasBarbers() {
+    const tbody = $('res-barbers-body');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    // Se muestran los perfiles que tienen algún servicio cargado (pueden ser admin o barbero: p. ej. Titi).
+    const serviceBarberIds = new Set((state.data.services || []).map((s) => s && s.barberId).filter(Boolean));
+    const barbers = (state.data.barbers || []).filter((b) => b && serviceBarberIds.has(b.id)).slice().sort((a,b)=> (a.name||'').localeCompare(b.name||''));
+    if (!barbers.length) {
+      const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan=3; td.className='muted'; td.textContent='No hay barberos.'; tr.appendChild(td); tbody.appendChild(tr); return;
+    }
+    barbers.forEach(b => {
+      const tr = document.createElement('tr');
+      const tdName = document.createElement('td'); tdName.textContent = b.name || '(Sin nombre)'; tr.appendChild(tdName);
+
+      const tdPhoto = document.createElement('td');
+      const wrap = document.createElement('div'); wrap.style.display='flex'; wrap.style.alignItems='center'; wrap.style.gap='8px';
+      if (b.photo) {
+        const img = document.createElement('img'); img.src = b.photo; img.alt = b.name || 'Barbero'; img.style.width='40px'; img.style.height='40px'; img.style.borderRadius='50%'; img.style.objectFit='cover'; wrap.appendChild(img);
+      } else {
+        const none = document.createElement('span'); none.className='muted small'; none.textContent='Sin foto'; wrap.appendChild(none);
+      }
+      const file = document.createElement('input'); file.type='file'; file.accept='image/*'; file.style.maxWidth='180px';
+      file.addEventListener('change', () => uploadBarberPhoto(b, file));
+      wrap.appendChild(file);
+      tdPhoto.appendChild(wrap); tr.appendChild(tdPhoto);
+
+      const tdShow = document.createElement('td');
+      const label = document.createElement('label'); label.style.display='inline-flex'; label.style.alignItems='center'; label.style.gap='8px';
+      const chk = document.createElement('input'); chk.type='checkbox'; chk.checked = (b.show_in_booking !== false);
+      chk.addEventListener('change', async () => {
+        chk.disabled = true;
+        try {
+          const { error } = await sbEnsure().from('profiles').update({ show_in_booking: chk.checked }).eq('id', b.id);
+          if (error) throw error;
+          b.show_in_booking = chk.checked;
+        } catch(e) { console.error(e); alert('No se pudo guardar: ' + (e.message||e)); chk.checked = !chk.checked; }
+        finally { chk.disabled = false; }
+      });
+      label.appendChild(chk); label.appendChild(document.createTextNode('Mostrar en reservas'));
+      tdShow.appendChild(label); tr.appendChild(tdShow);
+
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function uploadBarberPhoto(barber, fileInput) {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    fileInput.disabled = true;
+    try {
+      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g,'') || 'jpg';
+      const path = 'barberos/' + barber.id + '-' + Date.now() + '.' + ext;
+      const up = await sbEnsure().storage.from('booking-gallery').upload(path, file, { upsert: true, contentType: file.type || 'image/jpeg' });
+      if (up.error) throw up.error;
+      const pub = sbEnsure().storage.from('booking-gallery').getPublicUrl(path);
+      const url = pub && pub.data && pub.data.publicUrl ? pub.data.publicUrl : '';
+      if (!url) throw new Error('No se pudo obtener la URL pública.');
+      const { error } = await sbEnsure().from('profiles').update({ photo: url }).eq('id', barber.id);
+      if (error) throw error;
+      barber.photo = url;
+      renderReservasBarbers();
+    } catch (e) {
+      console.error(e);
+      alert('No se pudo subir la foto: ' + (e.message || e));
+    } finally {
+      fileInput.disabled = false;
+      fileInput.value = '';
+    }
+  }
+
+  function renderReservasServices() {
+    const tbody = $('res-services-body');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    const validBarberIds = new Set((state.data.barbers || []).map((b) => b && b.id).filter(Boolean));
+    const services = (state.data.services || []).filter((s) => s && validBarberIds.has(s.barberId)).slice().sort((a,b)=> (a.name||'').localeCompare(b.name||''));
+    const barberName = (id) => { const b = (state.data.barbers||[]).find(x=>x.id===id); return b ? b.name : '-'; };
+    if (!services.length) { const tr=document.createElement('tr'); const td=document.createElement('td'); td.colSpan=3; td.className='muted'; td.textContent='No hay servicios.'; tr.appendChild(td); tbody.appendChild(tr); return; }
+    services.forEach(svc => {
+      const tr = document.createElement('tr');
+      const tdN = document.createElement('td'); tdN.textContent = svc.name || ''; tr.appendChild(tdN);
+      const tdB = document.createElement('td'); tdB.textContent = barberName(svc.barberId); tr.appendChild(tdB);
+      const tdShow = document.createElement('td');
+      const label = document.createElement('label'); label.style.display='inline-flex'; label.style.alignItems='center'; label.style.gap='8px';
+      const chk = document.createElement('input'); chk.type='checkbox'; chk.checked = (svc.show_in_booking !== false);
+      chk.addEventListener('change', async () => {
+        chk.disabled = true;
+        try {
+          const { error } = await sbEnsure().from('services').update({ show_in_booking: chk.checked }).eq('id', svc.id);
+          if (error) throw error;
+          svc.show_in_booking = chk.checked;
+        } catch(e) { console.error(e); alert('No se pudo guardar: ' + (e.message||e)); chk.checked = !chk.checked; }
+        finally { chk.disabled = false; }
+      });
+      label.appendChild(chk); label.appendChild(document.createTextNode('Mostrar en reservas'));
+      tdShow.appendChild(label); tr.appendChild(tdShow);
+      tbody.appendChild(tr);
+    });
+  }
+
+  function renderReservasHolidays() {
+    const tbody = $('res-holidays-body');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    const items = reservasData.holidays || [];
+    if (!items.length) { const tr=document.createElement('tr'); const td=document.createElement('td'); td.colSpan=3; td.className='muted'; td.textContent='No hay feriados cargados.'; tr.appendChild(td); tbody.appendChild(tr); return; }
+    items.forEach(h => {
+      const tr = document.createElement('tr');
+      const tdD = document.createElement('td'); tdD.textContent = (function(d){ if(!d) return ''; var p=String(d).slice(0,10).split('-'); return p.length===3 ? (p[2]+'/'+p[1]+'/'+p[0]) : d; })(h.day); tr.appendChild(tdD);
+      const tdL = document.createElement('td'); tdL.textContent = h.label || 'Feriado'; tr.appendChild(tdL);
+      const tdA = document.createElement('td');
+      const btn = document.createElement('button'); btn.className='btn-danger btn-small'; btn.type='button'; btn.textContent='Quitar';
+      btn.addEventListener('click', async () => {
+        if (!confirm('¿Quitar el feriado ' + (function(d){ if(!d) return ''; var p=String(d).slice(0,10).split('-'); return p.length===3 ? (p[2]+'/'+p[1]+'/'+p[0]) : d; })(h.day) + '?')) return;
+        btn.disabled = true;
+        try {
+          const { error } = await sbEnsure().from('booking_holidays').delete().eq('day', h.day);
+          if (error) throw error;
+          reservasData.holidays = (reservasData.holidays||[]).filter(x=>x.day!==h.day);
+          renderReservasHolidays();
+        } catch(e) { console.error(e); alert('No se pudo quitar: ' + (e.message||e)); btn.disabled=false; }
+      });
+      tdA.appendChild(btn); tr.appendChild(tdA);
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function addReservaHoliday() {
+    const msg = $('res-holiday-msg');
+    if (msg) msg.textContent = '';
+    const day = $('res-holiday-date').value;
+    const label = ($('res-holiday-label').value || '').trim() || 'Feriado';
+    if (!day) { if (msg) msg.textContent = 'Elegí una fecha.'; return; }
+    try {
+      const { error } = await sbEnsure().from('booking_holidays').upsert({ day, label }, { onConflict: 'day' });
+      if (error) throw error;
+      $('res-holiday-date').value = ''; $('res-holiday-label').value = '';
+      await ensureReservasLoaded(true);
+      renderReservasHolidays();
+    } catch(e) { console.error(e); if (msg) msg.textContent = 'No se pudo guardar: ' + (e.message||e); }
+  }
+
+  function renderReservasGallery() {
+    const wrap = $('res-gallery-list');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    const items = reservasData.gallery || [];
+    if (!items.length) { wrap.innerHTML = '<p class="muted small">No hay fotos en la galería. Subí la primera.</p>'; return; }
+    items.forEach(item => {
+      const card = document.createElement('div');
+      card.style.width='140px';
+      const img = document.createElement('img');
+      let src = String(item.image_url || '');
+      if (src && !/^(https?:|data:|\/\/)/i.test(src)) {
+        const base = (window.TITI_CONFIG && window.TITI_CONFIG.BOOKING_PUBLIC_URL) || '';
+        if (base) src = base.replace(/\/+$/, '') + '/' + src.replace(/^\/+/, '');
+      }
+      img.src = src;
+      img.alt = item.caption || 'Foto';
+      img.onerror = function () {
+        if (!img.parentNode) return;
+        const ph = document.createElement('div');
+        ph.textContent = 'Foto inicial (se verá al publicar la web)';
+        ph.style.cssText = 'width:140px;height:140px;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px;box-sizing:border-box;font-size:12px;line-height:1.3;border:1px dashed #555;border-radius:10px;color:#aaa;';
+        img.parentNode.insertBefore(ph, img);
+        img.style.display = 'none';
+      };
+      img.style.width='140px'; img.style.height='140px'; img.style.objectFit='cover'; img.style.borderRadius='10px'; img.style.display='block'; img.style.border='1px solid #333';
+      const btn = document.createElement('button');
+      btn.type='button'; btn.className='btn-danger btn-small'; btn.textContent='Quitar'; btn.style.marginTop='6px'; btn.style.width='100%';
+      btn.addEventListener('click', () => deleteReservaGalleryItem(item));
+      card.appendChild(img); card.appendChild(btn); wrap.appendChild(card);
+    });
+  }
+
+  async function uploadReservaGallery() {
+    const input = $('res-gallery-file');
+    const msg = $('res-gallery-msg');
+    if (msg) msg.textContent = '';
+    const files = input && input.files ? Array.from(input.files) : [];
+    if (!files.length) { if (msg) msg.textContent = 'Elegí una o más fotos.'; return; }
+    const btn = $('res-upload-gallery'); if (btn) btn.disabled = true;
+    try {
+      for (const file of files) {
+        const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g,'') || 'jpg';
+        const path = 'galeria/' + Date.now() + '-' + Math.random().toString(36).slice(2,8) + '.' + ext;
+        const up = await sbEnsure().storage.from('booking-gallery').upload(path, file, { upsert: false, contentType: file.type || 'image/jpeg' });
+        if (up.error) throw up.error;
+        const pub = sbEnsure().storage.from('booking-gallery').getPublicUrl(path);
+        const url = pub && pub.data && pub.data.publicUrl ? pub.data.publicUrl : '';
+        if (!url) throw new Error('No se pudo obtener URL pública.');
+        const ins = await sbEnsure().from('booking_gallery').insert({ image_url: url, storage_path: path, caption: '', sort_order: 100, active: true });
+        if (ins.error) throw ins.error;
+      }
+      input.value = '';
+      await ensureReservasLoaded(true);
+      renderReservasGallery();
+      if (msg) msg.textContent = 'Fotos subidas.';
+    } catch (e) {
+      console.error(e);
+      if (msg) msg.textContent = 'No se pudo subir: ' + (e.message || e);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function deleteReservaGalleryItem(item) {
+    if (!confirm('¿Quitar esta foto de la galería?')) return;
+    const msg = $('res-gallery-msg');
+    try {
+      const { error } = await sbEnsure().from('booking_gallery').delete().eq('id', item.id);
+      if (error) throw error;
+      // intentar borrar del storage (si falla, no importa)
+      if (item.storage_path) {
+        try { await sbEnsure().storage.from('booking-gallery').remove([item.storage_path]); } catch(e) {}
+      }
+      reservasData.gallery = (reservasData.gallery||[]).filter(x=>x.id!==item.id);
+      renderReservasGallery();
+      if (msg) msg.textContent = 'Foto quitada.';
+    } catch(e) {
+      console.error(e);
+      if (msg) msg.textContent = 'No se pudo quitar: ' + (e.message || e);
+    }
+  }
+  function renderReservasBookings() {
+    const tbody = $('res-bookings-body');
+    const msg = $('res-bookings-msg');
+    const retry = $('res-bookings-retry');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    if (retry) retry.hidden = !reservasLoadFailed;
+    if (reservasLoadFailed) {
+      if (msg) msg.textContent = 'No se pudieron cargar las reservas web. Probá de nuevo con «Reintentar».';
+      return;
+    }
+    if (!reservasLoaded) {
+      if (msg) msg.textContent = 'Cargando reservas...';
+      return;
+    }
+    if (msg) msg.textContent = '';
+    const barberName = (id) => {
+      const b = (state.data.barbers || []).find((x) => x.id === id);
+      return b ? (b.name || 'Barbero') : 'Barbero';
+    };
+    const fmtDate = (d) => {
+      const p = String(d || '').slice(0, 10).split('-');
+      return p.length === 3 ? (p[2] + '/' + p[1] + '/' + p[0]) : (d || '');
+    };
+    const statusLabel = { confirmada: 'Confirmada', cancelada: 'Cancelada', completada: 'Completada', no_asistio: 'No asistió' };
+    const bookings = (reservasData.bookings || []).slice().sort((a, b) => {
+      const ka = String(a.booking_date || '') + ' ' + String(a.start_time || '');
+      const kb = String(b.booking_date || '') + ' ' + String(b.start_time || '');
+      return kb.localeCompare(ka);
+    });
+    if (!bookings.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 9; td.className = 'muted'; td.textContent = 'Todavía no hay reservas web.';
+      tr.appendChild(td); tbody.appendChild(tr);
+      return;
+    }
+    bookings.forEach((bk) => {
+      const tr = document.createElement('tr');
+      const add = (text, cls) => {
+        const td = document.createElement('td');
+        if (cls) td.className = cls;
+        td.textContent = text;
+        tr.appendChild(td);
+      };
+      add(fmtDate(bk.booking_date));
+      add(String(bk.start_time || '').slice(0, 5));
+      add(barberName(bk.barber_id));
+      add(bk.service_name || '-');
+      add(bk.client_name || '-');
+      add(bk.client_phone || '-');
+      add(bk.deposit_confirmed ? 'Sí' : 'No');
+      add(statusLabel[bk.status] || bk.status || '-', bk.status === 'confirmada' ? 'td-strong' : 'td-muted');
+      const tdAction = document.createElement('td');
+      if (bk.status === 'confirmada') {
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.className = 'btn-danger btn-small'; btn.textContent = 'Cancelar';
+        btn.addEventListener('click', () => cancelReservaWeb(bk, btn));
+        tdAction.appendChild(btn);
+      } else {
+        tdAction.className = 'td-muted'; tdAction.textContent = '—';
+      }
+      tr.appendChild(tdAction);
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function cancelReservaWeb(booking, btn) {
+    if (!booking) return;
+    const hora = String(booking.start_time || '').slice(0, 5);
+    if (!confirm('¿Cancelar la reserva de ' + (booking.client_name || 'el cliente') + ' del ' + (booking.booking_date || '') + ' a las ' + hora + '? El horario vuelve a quedar libre en la web.')) return;
+    if (btn) btn.disabled = true;
+    const msg = $('res-bookings-msg');
+    try {
+      const { data, error } = await sbEnsure().from('bookings').update({ status: 'cancelada' }).eq('id', booking.id).eq('status', 'confirmada').select('id,status');
+      if (error) throw error;
+      if (!data || !data.length) throw new Error('La reserva ya no estaba confirmada.');
+      booking.status = 'cancelada';
+      renderReservasBookings();
+      if (msg) msg.textContent = 'Reserva de ' + (booking.client_name || 'el cliente') + ' cancelada. El horario quedó libre en la web.';
+    } catch (e) {
+      console.error(e);
+      if (msg) msg.textContent = 'No se pudo cancelar: ' + (e.message || e);
+      if (btn) btn.disabled = false;
+    }
   }
 
   async function init() {

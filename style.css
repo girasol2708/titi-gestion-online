@@ -84,6 +84,7 @@ table { border-collapse: collapse; width: 100%; }
 
 /* Utilities */
 .hidden { display: none !important; }
+[hidden] { display: none !important; }
 .muted { color: var(--ink-muted); }
 .small { font-size: 0.9rem; }
 .gold { color: var(--gold-soft); }
