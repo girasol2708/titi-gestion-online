@@ -837,8 +837,13 @@ select.input option { background: #1a1917; color: #f3eee8; }
   background: #121110;
   font-size: 0.8rem; color: #a8a199;
 }
-.footer-note { color: #cfc6ba; }
-.footer-note strong { color: #efe5d4; }
+.footer-brand { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+.footer-logo { width: 48px; height: 48px; display: block; flex-shrink: 0; }
+.footer-brand-text { line-height: 1.25; }
+.footer-brand-text strong { font-size: 14px; color: #efe5d4; display: block; }
+.footer-brand-sub { font-size: 10px; color: #d6a156; letter-spacing: 0.09em; text-transform: uppercase; font-weight: 700; }
+.footer-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+.footer-copy, .footer-note { color: #cfc6ba; }
 
 /* Modal */
 body.modal-open { overflow: hidden; }
@@ -993,6 +998,7 @@ body.modal-open { overflow: hidden; }
   .gallery-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .gallery-img { height: 120px; }
   .app-footer { padding: 18px 16px; flex-direction: column; align-items: flex-start; }
+  .footer-meta { align-items: flex-start; text-align: left; }
   .modal { padding: 20px; }
   .modal-footer { flex-direction: column-reverse; }
   .modal-footer .btn { width: 100%; }
