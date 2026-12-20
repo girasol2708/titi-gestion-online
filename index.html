@@ -718,15 +718,13 @@
               <div>
                 <p class="eyebrow">Configuración</p>
                 <h3>Datos de la página de reservas</h3>
+                <p class="muted small">Dirección, contacto y horarios que el cliente ve en la página de reservas.</p>
               </div>
             </div>
             <div class="config-grid">
               <label class="field"><span class="field-label">Dirección (texto)</span><input id="res-address" class="input" type="text" maxlength="180"></label>
               <label class="field"><span class="field-label">Enlace de Google Maps</span><input id="res-maps" class="input" type="url" maxlength="500" placeholder="https://maps.app.goo.gl/..."></label>
               <label class="field"><span class="field-label">WhatsApp para reservas</span><input id="res-whatsapp" class="input" type="tel" maxlength="20" placeholder="595991534837"></label>
-              <label class="field"><span class="field-label">Monto de seña (Gs.)</span><input id="res-deposit-amount" class="input" type="number" min="0" step="1000"></label>
-              <label class="field"><span class="field-label">Alias / dato de pago</span><input id="res-deposit-alias" class="input" type="text" maxlength="80"></label>
-              <label class="field"><span class="field-label">Instrucción de la seña</span><input id="res-deposit-instructions" class="input" type="text" maxlength="200"></label>
               <label class="field"><span class="field-label">Lun-Sáb abre</span><input id="res-weekday-open" class="input" type="time"></label>
               <label class="field"><span class="field-label">Lun-Sáb cierra</span><input id="res-weekday-close" class="input" type="time"></label>
               <label class="field"><span class="field-label">Dom/Feriados abre</span><input id="res-sunday-open" class="input" type="time"></label>
@@ -734,8 +732,73 @@
               <label class="field"><span class="field-label">Tolerancia (min)</span><input id="res-late-minutes" class="input" type="number" min="0" max="60"></label>
               <label class="field"><span class="field-label">Intervalo entre turnos (min)</span><input id="res-slot-step" class="input" type="number" min="5" max="60" step="5"></label>
             </div>
-            <p id="res-settings-msg" class="muted small" style="margin-top:10px;"></p>
-            <button id="res-save-settings" class="btn-primary" type="button">Guardar configuración</button>
+
+            <p id="res-settings-msg" class="muted small" style="margin-top:10px;" role="status" aria-live="polite"></p>
+            <button id="res-save-settings" class="btn-primary" type="button">Guardar configuración general</button>
+          </div>
+
+          <div class="card" style="margin-bottom:18px;">
+            <div class="card-header">
+              <div>
+                <p class="eyebrow">Pago de la reserva</p>
+                <h3>Seña y comprobante</h3>
+                <p class="muted small">Todo lo que el cliente ve sobre la seña y cómo se revisa la foto del comprobante de la transferencia. El monto se usa para verificar automáticamente que el pago alcance.</p>
+              </div>
+            </div>
+            <div class="config-grid">
+              <label class="field"><span class="field-label">Monto de la seña (Gs.)</span><input id="res-deposit-amount" class="input" type="number" min="0" step="1000"></label>
+              <label class="field"><span class="field-label">Alias / dato de pago</span><input id="res-deposit-alias" class="input" type="text" maxlength="80"></label>
+              <label class="field"><span class="field-label">Nombre del destinatario (comprobante)</span><input id="res-deposit-holder" class="input" type="text" maxlength="120" placeholder="Nombre y apellido como figura en el comprobante"></label>
+              <label class="field"><span class="field-label">Instrucción de la seña</span><input id="res-deposit-instructions" class="input" type="text" maxlength="200"></label>
+              <label class="field"><span class="field-label">Verificación automática del comprobante</span>
+                <select id="res-receipt-rule" class="input">
+                  <option value="alias_monto">Alias + monto (recomendado)</option>
+                  <option value="alias_monto_nombre">Alias + monto + nombre (más estricto)</option>
+                  <option value="alias">Solo alias / cuenta</option>
+                  <option value="monto">Solo monto</option>
+                </select>
+              </label>
+              <label class="field"><span class="field-label">Si no se puede leer el comprobante</span>
+                <select id="res-receipt-ocr-fallback" class="input">
+                  <option value="revision">Dejar confirmar y revisar a mano (recomendado)</option>
+                  <option value="estricto">Bloquear hasta que se lea bien</option>
+                  <option value="manual">No leer automáticamente (revisión manual siempre)</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="receipt-guide" aria-label="Pros y contras de las opciones de comprobante">
+              <div class="receipt-guide-col">
+                <p class="receipt-guide-title">Verificación automática del comprobante</p>
+                <p><strong>Alias + monto (recomendado):</strong> revisa que la transferencia vaya a tu alias y que el monto sea igual o mayor a la seña.
+                  <span class="rc-pro">A favor:</span> buen equilibrio entre control y rapidez; frena transferencias a otra cuenta y montos menores.
+                  <span class="rc-con">En contra:</span> no revisa el nombre del destinatario.</p>
+                <p><strong>Alias + monto + nombre (más estricto):</strong> además exige que figure el nombre del destinatario.
+                  <span class="rc-pro">A favor:</span> triple control; más difícil de falsificar.
+                  <span class="rc-con">En contra:</span> el lector suele confundir nombres y puede rechazar comprobantes válidos; tenés que cargar el nombre del destinatario.</p>
+                <p><strong>Solo alias / cuenta:</strong> solo mira que el alias de destino coincida.
+                  <span class="rc-pro">A favor:</span> acepta transferencias de cualquier monto (útil si la seña varía o pagan de más).
+                  <span class="rc-con">En contra:</span> no avisa si transfirieron menos que la seña; lo tenés que controlar vos.</p>
+                <p><strong>Solo monto:</strong> solo mira que el monto sea igual o mayor a la seña.
+                  <span class="rc-pro">A favor:</span> sirve si cobrás en distintas cuentas o alias.
+                  <span class="rc-con">En contra:</span> no verifica que el dinero llegue a tu cuenta; más fácil de falsificar.</p>
+              </div>
+              <div class="receipt-guide-col">
+                <p class="receipt-guide-title">Si no se puede leer el comprobante</p>
+                <p><strong>Dejar confirmar y revisar a mano (recomendado):</strong> el cliente puede reservar y la seña queda “Por verificar”.
+                  <span class="rc-pro">A favor:</span> no perdés reservas por fotos borrosas u otros bancos.
+                  <span class="rc-con">En contra:</span> tenés que revisar esas señas en el listado.</p>
+                <p><strong>Bloquear hasta que se lea bien:</strong> no deja confirmar hasta que el lector entienda la foto.
+                  <span class="rc-pro">A favor:</span> solo entran comprobantes legibles.
+                  <span class="rc-con">En contra:</span> clientes con fotos poco nítidas u otros formatos no pueden reservar.</p>
+                <p><strong>No leer automáticamente (revisión manual siempre):</strong> el cliente sube la foto y no se lee en el momento.
+                  <span class="rc-pro">A favor:</span> reserva más rápida, sin esperas ni errores del lector.
+                  <span class="rc-con">En contra:</span> el cliente no recibe aviso de alias o monto incorrectos y revisás todas las señas a mano.</p>
+              </div>
+            </div>
+
+            <p id="res-deposit-msg" class="muted small" style="margin-top:10px;" role="status" aria-live="polite"></p>
+            <button id="res-save-deposit" class="btn-primary" type="button">Guardar datos de la seña</button>
           </div>
 
           <div class="card" style="margin-bottom:18px;">

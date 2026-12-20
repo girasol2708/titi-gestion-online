@@ -2718,7 +2718,9 @@
     if (purgeBookings) purgeBookings.addEventListener('click', handlePurgeBookingsBefore);
 
     const resSave = $('res-save-settings');
-    if (resSave) resSave.addEventListener('click', saveReservasSettings);
+    if (resSave) resSave.addEventListener('click', () => saveReservasSettings('res-settings-msg'));
+    const resSaveDeposit = $('res-save-deposit');
+    if (resSaveDeposit) resSaveDeposit.addEventListener('click', () => saveReservasSettings('res-deposit-msg'));
     const resAddHol = $('res-add-holiday');
     if (resAddHol) resAddHol.addEventListener('click', addReservaHoliday);
     const resUpGal = $('res-upload-gallery');
@@ -2807,12 +2809,16 @@
     reservasLoading = true;
     reservasLoadFailed = false;
     try {
-      const [sRes, hRes, gRes, bRes] = await Promise.all([
+      let [sRes, hRes, gRes, bRes] = await Promise.all([
         sbEnsure().from('booking_settings').select('*').eq('id', 1).maybeSingle(),
         sbEnsure().from('booking_holidays').select('day,label').order('day', { ascending: true }),
         sbEnsure().from('booking_gallery').select('id,image_url,caption,sort_order,active,created_at,storage_path').order('sort_order', { ascending: true }).order('created_at', { ascending: false }),
-        sbEnsure().from('bookings').select('id,booking_date,start_time,duration_min,service_name,barber_id,client_name,client_phone,note,deposit_confirmed,status,source,created_at').order('booking_date', { ascending: false }).order('start_time', { ascending: false }).limit(300)
+        sbEnsure().from('bookings').select('id,booking_date,start_time,duration_min,service_name,barber_id,client_name,client_phone,note,deposit_confirmed,status,source,created_at,receipt_url,receipt_status,receipt_ocr_ok,receipt_amount,receipt_uploaded_at').order('booking_date', { ascending: false }).order('start_time', { ascending: false }).limit(300)
       ]);
+      if (bRes.error && /receipt_|column .* does not exist/i.test(String(bRes.error.message || ''))) {
+        // La migración del comprobante todavía no está aplicada: seguimos mostrando las reservas.
+        bRes = await sbEnsure().from('bookings').select('id,booking_date,start_time,duration_min,service_name,barber_id,client_name,client_phone,note,deposit_confirmed,status,source,created_at').order('booking_date', { ascending: false }).order('start_time', { ascending: false }).limit(300);
+      }
       if (sRes.error) throw sRes.error;
       if (hRes.error) throw hRes.error;
       if (gRes.error) throw gRes.error;
@@ -2865,6 +2871,9 @@
     setVal('res-whatsapp', s.whatsapp || '595991534837');
     setVal('res-deposit-amount', s.deposit_amount ?? 50000);
     setVal('res-deposit-alias', s.deposit_alias || '');
+    setVal('res-deposit-holder', s.deposit_holder_name || '');
+    setVal('res-receipt-rule', s.receipt_rule || 'alias_monto');
+    setVal('res-receipt-ocr-fallback', s.receipt_ocr_fallback || 'revision');
     setVal('res-deposit-instructions', s.deposit_instructions || '');
     setVal('res-weekday-open', (s.weekday_open || '08:30').slice(0,5));
     setVal('res-weekday-close', (s.weekday_close || '19:30').slice(0,5));
@@ -2874,9 +2883,14 @@
     setVal('res-slot-step', s.slot_step_min ?? 15);
   }
 
-  async function saveReservasSettings() {
-    const msg = $('res-settings-msg');
-    if (msg) msg.textContent = 'Guardando...';
+  async function saveReservasSettings(msgId) {
+    const msg = $(msgId) || $('res-settings-msg');
+    const otherMsg = $(msgId === 'res-deposit-msg' ? 'res-settings-msg' : 'res-deposit-msg');
+    const setMsg = (text) => {
+      if (msg) msg.textContent = text;
+      if (otherMsg) otherMsg.textContent = '';
+    };
+    setMsg('Guardando...');
     const payload = {
       id: 1,
       address_text: ($('res-address').value || '').trim(),
@@ -2884,7 +2898,10 @@
       whatsapp: String(($('res-whatsapp').value || '')).replace(/\D+/g, ''),
       deposit_amount: Math.max(0, parseInt($('res-deposit-amount').value, 10) || 0),
       deposit_alias: ($('res-deposit-alias').value || '').trim(),
+      deposit_holder_name: ($('res-deposit-holder').value || '').trim(),
       deposit_instructions: ($('res-deposit-instructions').value || '').trim(),
+      receipt_rule: $('res-receipt-rule') ? $('res-receipt-rule').value : 'alias_monto',
+      receipt_ocr_fallback: $('res-receipt-ocr-fallback') ? $('res-receipt-ocr-fallback').value : 'revision',
       weekday_open: $('res-weekday-open').value || '08:30',
       weekday_close: $('res-weekday-close').value || '19:30',
       sunday_open: $('res-sunday-open').value || '09:00',
@@ -2892,18 +2909,28 @@
       late_minutes: Math.max(0, Math.min(60, parseInt($('res-late-minutes').value, 10) || 0)),
       slot_step_min: Math.max(5, Math.min(60, parseInt($('res-slot-step').value, 10) || 15))
     };
-    if (payload.whatsapp.length < 6) { if (msg) msg.textContent = 'El WhatsApp debe tener al menos 6 números.'; return; }
-    if (!payload.address_text) { if (msg) msg.textContent = 'Escribí la dirección del negocio.'; return; }
-    if (payload.maps_url && !/^https?:\/\//i.test(payload.maps_url)) { if (msg) msg.textContent = 'El enlace de Google Maps debe empezar con https://'; return; }
-    if (payload.weekday_open >= payload.weekday_close || payload.sunday_open >= payload.sunday_close) { if (msg) msg.textContent = 'La hora de cierre debe ser mayor que la de apertura.'; return; }
+    if (payload.whatsapp.length < 6) { setMsg('El WhatsApp debe tener al menos 6 números.'); return; }
+    if (!payload.address_text) { setMsg('Escribí la dirección del negocio.'); return; }
+    if (payload.maps_url && !/^https?:\/\//i.test(payload.maps_url)) { setMsg('El enlace de Google Maps debe empezar con https://'); return; }
+    if (payload.weekday_open >= payload.weekday_close || payload.sunday_open >= payload.sunday_close) { setMsg('La hora de cierre debe ser mayor que la de apertura.'); return; }
+    const usesAlias = payload.receipt_rule === 'alias_monto' || payload.receipt_rule === 'alias_monto_nombre' || payload.receipt_rule === 'alias';
+    const usesAmount = payload.receipt_rule === 'alias_monto' || payload.receipt_rule === 'alias_monto_nombre' || payload.receipt_rule === 'monto';
+    if (usesAlias && !payload.deposit_alias) { setMsg('Cargá el alias / dato de pago para la regla de verificación elegida.'); return; }
+    if (usesAmount && !(payload.deposit_amount > 0)) { setMsg('Cargá el monto de la seña (mayor que 0) para la regla de verificación elegida.'); return; }
+    if (payload.receipt_rule === 'alias_monto_nombre' && !payload.deposit_holder_name) { setMsg('Para la regla "Alias + monto + nombre" cargá el nombre del destinatario.'); return; }
     try {
       const { error } = await sbEnsure().from('booking_settings').upsert(payload, { onConflict: 'id' });
       if (error) throw error;
       reservasData.settings = Object.assign({}, reservasData.settings, payload);
-      if (msg) msg.textContent = 'Configuración guardada.';
+      setMsg('Configuración guardada.');
     } catch (e) {
       console.error(e);
-      if (msg) msg.textContent = 'No se pudo guardar: ' + (e.message || e);
+      const em = String((e && e.message) || e);
+      if (/receipt_rule|receipt_ocr_fallback|deposit_holder_name|column .* does not exist/i.test(em)) {
+        setMsg('Falta aplicar en Supabase la migración del comprobante (supabase-migration-comprobante-sena.sql).');
+      } else {
+        setMsg('No se pudo guardar: ' + em);
+      }
     }
   }
 
@@ -3291,6 +3318,110 @@
       if (msg) msg.textContent = 'No se pudo quitar: ' + (e.message || e);
     }
   }
+  function formatGsAmount(n) {
+    const v = Number(n);
+    if (!isFinite(v) || v <= 0) return '';
+    return 'Gs. ' + Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  }
+
+  function buildDepositCell(bk) {
+    const td = document.createElement('td');
+    td.className = 'deposit-cell';
+    const rStatus = bk.receipt_status || (bk.receipt_url ? 'pendiente' : 'sin_comprobante');
+    if (rStatus === 'sin_comprobante' && !bk.receipt_url) {
+      td.className = '';
+      td.textContent = bk.deposit_confirmed ? 'Sí' : 'No';
+      return td;
+    }
+    const badge = document.createElement('span');
+    const badgeCls = rStatus === 'verificado' ? 'status-confirmed' : (rStatus === 'rechazado' ? 'status-cancelled' : 'status-pending');
+    const badgeTxt = rStatus === 'verificado' ? 'Verificada' : (rStatus === 'rechazado' ? 'Rechazada' : 'Por verificar');
+    badge.className = 'status-pill ' + badgeCls;
+    badge.textContent = badgeTxt;
+    td.appendChild(badge);
+
+    if (bk.receipt_amount) {
+      const amt = document.createElement('span');
+      amt.className = 'td-muted deposit-note';
+      amt.textContent = 'Leído: ' + formatGsAmount(bk.receipt_amount);
+      td.appendChild(amt);
+    }
+    if (rStatus === 'pendiente' && bk.receipt_ocr_ok === false) {
+      const warn = document.createElement('span');
+      warn.className = 'td-muted deposit-note';
+      warn.textContent = 'Lectura dudosa';
+      td.appendChild(warn);
+    } else if (rStatus === 'pendiente' && bk.receipt_ocr_ok == null) {
+      const manual = document.createElement('span');
+      manual.className = 'td-muted deposit-note';
+      manual.textContent = 'Revisión manual';
+      td.appendChild(manual);
+    }
+
+    if (bk.receipt_url) {
+      const btnView = document.createElement('button');
+      btnView.type = 'button';
+      btnView.className = 'btn btn-ghost btn-small';
+      btnView.textContent = 'Ver comprobante';
+      btnView.addEventListener('click', () => viewReceipt(bk, btnView));
+      td.appendChild(btnView);
+
+      if (rStatus !== 'verificado') {
+        const btnOk = document.createElement('button');
+        btnOk.type = 'button';
+        btnOk.className = 'btn btn-primary btn-small';
+        btnOk.textContent = 'Seña verificada';
+        btnOk.addEventListener('click', () => setReceiptStatus(bk, 'verificado', btnOk));
+        td.appendChild(btnOk);
+      }
+      if (rStatus === 'pendiente') {
+        const btnNo = document.createElement('button');
+        btnNo.type = 'button';
+        btnNo.className = 'btn-danger btn-small';
+        btnNo.textContent = 'Rechazar';
+        btnNo.addEventListener('click', () => setReceiptStatus(bk, 'rechazado', btnNo));
+        td.appendChild(btnNo);
+      }
+    }
+    return td;
+  }
+
+  async function viewReceipt(bk, btn) {
+    if (!bk || !bk.receipt_url) return;
+    const msg = $('res-bookings-msg');
+    if (btn) btn.disabled = true;
+    try {
+      const { data, error } = await sbEnsure().storage.from('booking-receipts').createSignedUrl(bk.receipt_url, 600);
+      if (error) throw error;
+      const url = data && data.signedUrl;
+      if (!url) throw new Error('No se generó el enlace');
+      window.open(url, '_blank', 'noopener');
+    } catch (e) {
+      console.error('Ver comprobante:', e);
+      if (msg) msg.textContent = 'No se pudo abrir el comprobante: ' + (e.message || e) + '. Revisá que hayas ejecutado la migración del comprobante en Supabase.';
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function setReceiptStatus(bk, status, btn) {
+    if (!bk) return;
+    const msg = $('res-bookings-msg');
+    if (status === 'rechazado' && !confirm('¿Marcar la seña de ' + (bk.client_name || 'el cliente') + ' como rechazada? La reserva sigue agendada; si querés liberar el horario, cancelala después.')) return;
+    if (btn) btn.disabled = true;
+    try {
+      const { error } = await sbEnsure().from('bookings').update({ receipt_status: status }).eq('id', bk.id);
+      if (error) throw error;
+      bk.receipt_status = status;
+      renderReservasBookings();
+      if (msg) msg.textContent = status === 'verificado' ? 'Seña marcada como verificada.' : 'Seña marcada como rechazada.';
+    } catch (e) {
+      console.error('Actualizar seña:', e);
+      if (msg) msg.textContent = 'No se pudo actualizar la seña: ' + (e.message || e) + '.';
+      if (btn) btn.disabled = false;
+    }
+  }
+
   function renderReservasBookings() {
     const tbody = $('res-bookings-body');
     const msg = $('res-bookings-msg');
@@ -3342,7 +3473,7 @@
       add(bk.service_name || '-');
       add(bk.client_name || '-');
       add(bk.client_phone || '-');
-      add(bk.deposit_confirmed ? 'Sí' : 'No');
+      tr.appendChild(buildDepositCell(bk));
       add(statusLabel[bk.status] || bk.status || '-', bk.status === 'confirmada' ? 'td-strong' : 'td-muted');
       const tdAction = document.createElement('td');
       if (bk.status === 'confirmada') {
