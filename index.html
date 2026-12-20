@@ -7,6 +7,12 @@
   <title>Titi Formental · Gestión</title>
   <link rel="icon" type="image/jpeg" href="assets/logo.jpg">
   <meta name="theme-color" content="#1a1714">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Titi Gestión">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -912,6 +918,18 @@
       <div id="modal-body" class="modal-body"></div>
       <div id="modal-footer" class="modal-footer"></div>
     </div>
+  </div>
+
+  <div class="install-banner" id="installBanner" hidden role="region" aria-label="Instalar app de gestión">
+    <img class="install-icon" src="icons/icon-192.png" alt="" aria-hidden="true">
+    <div class="install-copy">
+      <strong id="installTitle">Instalá la app de gestión</strong>
+      <span id="installText">Accedé más rápido desde tu pantalla principal, sin abrir el navegador.</span>
+    </div>
+    <button type="button" class="btn btn-primary install-action" id="installAction">Instalar</button>
+    <button type="button" class="install-close" id="installClose" aria-label="Cerrar aviso de instalación">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
   </div>
 
   <!-- TOAST -->

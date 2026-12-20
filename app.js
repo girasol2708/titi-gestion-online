@@ -3532,8 +3532,99 @@
     await cancelBooking(booking, btn, 'res-bookings-msg');
   }
 
+  // ===== PWA: aviso para instalar la app =====
+  let deferredInstallPrompt = null;
+  const INSTALL_DISMISS_KEY = 'titi_gestion_install_dismissed_at';
+
+  function isStandaloneApp() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+      window.navigator.standalone === true;
+  }
+
+  function isIOSDevice() {
+    return /iphone|ipad|ipod/i.test(navigator.userAgent || '') ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+
+  function installDismissedRecently() {
+    try {
+      const ts = parseInt(localStorage.getItem(INSTALL_DISMISS_KEY) || '0', 10);
+      return !!ts && (Date.now() - ts) < 7 * 24 * 60 * 60 * 1000;
+    } catch (e) { return false; }
+  }
+
+  function rememberInstallDismiss() {
+    try { localStorage.setItem(INSTALL_DISMISS_KEY, String(Date.now())); } catch (e) { /* sin localStorage */ }
+  }
+
+  function showInstallBanner(mode) {
+    const banner = document.getElementById('installBanner');
+    if (!banner || isStandaloneApp()) return;
+    const title = document.getElementById('installTitle');
+    const text = document.getElementById('installText');
+    const action = document.getElementById('installAction');
+    if (mode === 'ios') {
+      if (title) title.textContent = 'Sumá la gestión a tu iPhone';
+      if (text) text.textContent = 'Tocá Compartir (ícono de flecha hacia arriba) y elegí «Agregar a pantalla de inicio».';
+      if (action) action.textContent = 'Entendido';
+      banner.classList.add('is-ios');
+    } else {
+      if (title) title.textContent = 'Instalá la app de gestión';
+      if (text) text.textContent = 'Accedé más rápido desde tu pantalla principal, sin abrir el navegador.';
+      if (action) action.textContent = 'Instalar';
+      banner.classList.remove('is-ios');
+    }
+    banner.hidden = false;
+  }
+
+  function hideInstallBanner(remember) {
+    const banner = document.getElementById('installBanner');
+    if (banner) banner.hidden = true;
+    if (remember) rememberInstallDismiss();
+  }
+
+  function initPwaInstall() {
+    if (isStandaloneApp()) return;
+    const banner = document.getElementById('installBanner');
+    if (!banner) return;
+    const action = document.getElementById('installAction');
+    const close = document.getElementById('installClose');
+    if (close) close.addEventListener('click', function () { hideInstallBanner(true); });
+    if (action) action.addEventListener('click', async function () {
+      if (!deferredInstallPrompt) { hideInstallBanner(true); return; }
+      const promptEvent = deferredInstallPrompt;
+      deferredInstallPrompt = null;
+      try {
+        promptEvent.prompt();
+        const choice = await promptEvent.userChoice;
+        hideInstallBanner(!(choice && choice.outcome === 'accepted'));
+      } catch (e) { hideInstallBanner(true); }
+    });
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      if (!installDismissedRecently()) showInstallBanner('android');
+    });
+    window.addEventListener('appinstalled', function () {
+      deferredInstallPrompt = null;
+      hideInstallBanner(false);
+    });
+    if (isIOSDevice() && !installDismissedRecently()) {
+      setTimeout(function () { showInstallBanner('ios'); }, 1800);
+    }
+  }
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('./sw.js').catch(function (err) {
+        console.warn('No se pudo registrar el service worker:', err);
+      });
+    });
+  }
+
   async function init() {
     bindEvents();
+    initPwaInstall();
     try {
       const hasSession = await restoreSession();
       if (hasSession && state.currentUser) {
